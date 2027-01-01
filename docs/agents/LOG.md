@@ -125,3 +125,10 @@ Append-only. Rules for entries:
 - Found: the Dock keeps the old tile for about 550 ms after the app hides. A picture given in that time goes to the old tile and away with it, so a program without a bundle showed the system's "exec" icon until it was hidden again. In 20 rounds of hiding and showing that happened 12 times before and not once now; `dock_check` repeats it at ten delays.
 - Built: the picture is given again when the old tile is gone; how: [`docs/DESKTOP.md`](../DESKTOP.md). It has 256 pixels instead of 1024, which takes 5 ms instead of 60 to 90.
 - Open: whether this is what the user saw. The packaged app has an icon of its own in its bundle and did not lose it in any try.
+
+### No hover under Mission Control (desktop) — 2026-12-31
+
+- Assignment (user, with a recording): with Mission Control open the app still drew outlines and distances for what the pointer was over on the picture of its window. Built on `fix/hover-under-overview`; how it works: [`docs/DESKTOP.md`](../DESKTOP.md), "Whether the window is in front".
+- `NSWindow.windowNumberAtPoint` alone does not find Mission Control: it names the window whose picture is under the pointer. The size the window server shows the window in does.
+- On macOS 26.7 the system itself kept real moves from the window in every try, so the recorded case was only repeated with events made by `overview_check`. Not tried: the machine and the way of opening of the recording, Stage Manager, a second screen.
+- A review found that the question to the window server, asked for every event, could take most of a frame. It is asked at most ten times a second now, and twice for a scroll or pinch. Its three smaller findings are fixed too: hover after a drag that ends under Mission Control, a lost press or swipe, and the resize cursor on Windows (not tried there).

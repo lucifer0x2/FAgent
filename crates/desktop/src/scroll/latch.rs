@@ -28,7 +28,8 @@ pub struct Latch {
 /// What fingers do between a start and an end, and the momentum after it.
 #[derive(Debug)]
 struct Gesture {
-    on: Surface,
+    /// Of one that began before the app knew of the pointer, the first surface it meets.
+    on: Option<Surface>,
     /// The position that came with its last step.
     at: Option<Pos2>,
     /// Between a start and an end; some devices tell neither.
@@ -137,7 +138,7 @@ impl Latch {
         (delta, phase, source): (Vec2, TouchPhase, MouseWheelSource),
         now: f64,
     ) -> Surface {
-        let here = surface_at(context, self.pointer);
+        let here = self.pointer.map(|at| surface_at(context, Some(at)));
         let length = delta.length();
         let momentum = source == MouseWheelSource::Momentum;
         let starts = phase == TouchPhase::Start && !momentum;
@@ -152,6 +153,7 @@ impl Latch {
             last: now,
             slowest: f32::INFINITY,
         });
+        gesture.on = gesture.on.or(here);
         gesture.at = at.or(gesture.at);
         gesture.last = now;
         gesture.touching |= starts;
@@ -164,6 +166,7 @@ impl Latch {
             };
             gesture.slowest = length.min(before);
         }
-        self.gesture.insert(gesture).on
+        let on = self.gesture.insert(gesture).on;
+        on.unwrap_or_else(|| surface_at(context, None))
     }
 }

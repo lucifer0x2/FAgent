@@ -205,7 +205,7 @@ pub fn place_buttons(window: &Window, left: f64, height: f64) {
     }
 }
 
-fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
+pub(super) fn ns_window(window: &Window) -> Option<Retained<NSWindow>> {
     ns_view(window)?.window()
 }
 

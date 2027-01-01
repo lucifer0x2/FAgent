@@ -161,7 +161,7 @@ mod check {
             hidden.into_iter().filter(wrong).collect::<Vec<_>>()
         });
         let watch = Watch {
-            frame: Box::new(|_| make_invisible()),
+            frame: Box::new(|_, _| make_invisible()),
             clock: true,
         };
         app::run_watched(event_loop, core, Launch::Hidden, None, Some(watch)).unwrap();

@@ -2,11 +2,15 @@
 #[cfg(target_os = "macos")]
 mod clock;
 #[cfg(target_os = "macos")]
+mod front;
+#[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
 mod reopen;
 #[cfg(target_os = "macos")]
 pub use clock::ScreenClock;
+#[cfg(target_os = "macos")]
+pub use front::{is_in_front, pointer};
 #[cfg(target_os = "macos")]
 pub use macos::{
     keep_presses, own_title_bar, place_buttons, set_hidden, show_app_icon, start_hidden, tray_icon,
@@ -31,6 +35,17 @@ impl ScreenClock {
     pub fn start(&self) {
         match *self {}
     }
+}
+
+/// Elsewhere a window hears of the pointer only while it is in front.
+#[cfg(not(target_os = "macos"))]
+pub fn is_in_front(_window: &Window, _at: winit::dpi::PhysicalPosition<f64>) -> bool {
+    true
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn pointer(_window: &Window) -> Option<winit::dpi::PhysicalPosition<f64>> {
+    None
 }
 
 /// No dock/taskbar change outside macOS.

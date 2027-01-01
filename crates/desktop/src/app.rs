@@ -8,6 +8,7 @@ use crate::{
     instance::Instance,
     pace::Pace,
     paths, platform,
+    pointer::{Heard, Pointer},
     render::{self, Gpu, Painter},
     scroll::{Latch, Trackpad},
     tray::Tray,
@@ -23,7 +24,7 @@ use winit::{
     event::{ElementState, KeyEvent, StartCause, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy},
     keyboard::{Key, ModifiersState},
-    window::{Fullscreen, Window, WindowId},
+    window::{CursorIcon, Fullscreen, Window, WindowId},
 };
 
 mod dock;
@@ -57,10 +58,13 @@ impl From<accesskit_winit::Event> for UserEvent {
     }
 }
 
+/// Called for every frame, with the state it shows and what egui was told for it, before it goes to
+/// the screen.
+pub type OnFrame = Box<dyn FnMut(&Core, &egui::Context)>;
+
 /// Follows the app from outside, to measure it.
 pub struct Watch {
-    /// Called for every frame, with the state it shows, before it goes to the screen.
-    pub frame: Box<dyn FnMut(&Core)>,
+    pub frame: OnFrame,
     /// Whether the window follows the screen's clock; without, it is drawn as on systems that
     /// have none.
     pub clock: bool,
@@ -135,6 +139,7 @@ pub struct App {
     /// The tray asked for a change that is on its way.
     asked: bool,
     modifiers: ModifiersState,
+    pointer: Pointer,
     latch: Latch,
     trackpad: Trackpad,
     revival: Revival,
@@ -197,6 +202,7 @@ pub fn run_watched(
         hidden: false,
         asked: false,
         modifiers: ModifiersState::default(),
+        pointer: Pointer::default(),
         latch: Latch::default(),
         trackpad: Trackpad::default(),
         revival: Revival::default(),
@@ -253,6 +259,8 @@ impl App {
         let mut egui = recovery::egui_state(&self.context, &window, event_loop, &graphics.gpu);
         egui.init_accesskit(event_loop, &window, self.proxy.clone());
         platform::place_buttons(&window, BUTTONS_LEFT, ui::TITLE_BAR);
+        // The first question takes three frames' time, which no move has to wait for.
+        platform::pointer(&window);
         self.graphics = Some(graphics);
         let clock = self.watch.as_ref().is_none_or(|watch| watch.clock);
         self.window = Some(AppWindow {
@@ -282,6 +290,8 @@ impl App {
             return;
         };
         self.core.hidden();
+        // A button that is down may come up without a word.
+        self.pointer.let_go();
         if self.tray.is_none() {
             // Nothing could bring a hidden window back except a second launch.
             win.window.set_minimized(true);
@@ -317,6 +327,66 @@ impl App {
 
     fn quit(&mut self, event_loop: &ActiveEventLoop) {
         event_loop.exit();
+    }
+
+    /// What the app is to know of an event: see [`Pointer`].
+    fn hear(&mut self, event: WindowEvent) -> Heard {
+        let Some(win) = &self.window else {
+            return [Some(event), None];
+        };
+        let is_in_front = |at| platform::is_in_front(&win.window, at);
+        self.pointer.hear(event, Instant::now(), is_in_front)
+    }
+
+    /// Whether the window is still, or again, in front of a pointer that rests.
+    fn look(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
+        let Some(win) = self.window.as_ref().filter(|_| !self.hidden) else {
+            return;
+        };
+        let is_in_front = |at| platform::is_in_front(&win.window, at);
+        let find = || platform::pointer(&win.window);
+        if let Some(event) = self.pointer.look(now, is_in_front, find) {
+            self.handle(event_loop, event);
+        }
+    }
+
+    /// An event of the window, once the app is to know of it.
+    fn handle(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+        match &event {
+            WindowEvent::CloseRequested => return self.hide(),
+            WindowEvent::RedrawRequested => return self.redraw(event_loop),
+            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
+            WindowEvent::KeyboardInput { event, .. } if self.shortcut(event) => return,
+            _ => {}
+        }
+        let (Some(win), Some(graphics)) = (&mut self.window, &self.graphics) else {
+            return;
+        };
+        if let WindowEvent::Resized(size) = &event {
+            win.config.width = size.width.max(1);
+            win.config.height = size.height.max(1);
+            if let Some(surface) = &win.surface {
+                surface.configure(&graphics.gpu.device, &win.config);
+            }
+            // In full screen it is the screen's, which is no size to open a window with. winit
+            // sets that state before the window grows and clears it after it has shrunk.
+            if win.window.fullscreen().is_none() {
+                let logical: LogicalSize<f64> = size.to_logical(win.window.scale_factor());
+                self.core.window = Some([logical.width, logical.height]);
+            }
+        }
+        let response = win.egui.on_window_event(&win.window, &event);
+        if matches!(
+            event,
+            WindowEvent::CursorMoved { .. }
+                | WindowEvent::MouseWheel { .. }
+                | WindowEvent::PinchGesture { .. }
+        ) {
+            win.pace.step();
+        }
+        if response.repaint {
+            self.request_redraw();
+        }
     }
 
     fn request_redraw(&self) {
@@ -483,6 +553,10 @@ impl App {
         };
         win.egui
             .handle_platform_output(&win.window, output.platform_output);
+        if self.pointer.is_covered() {
+            // egui leaves the last one, which macOS may show over a picture of the window.
+            win.window.set_cursor(CursorIcon::Default);
+        }
         let ppp = output.pixels_per_point;
         let screen = win
             .window
@@ -491,7 +565,7 @@ impl App {
                 monitor.size().into()
             });
         if let Some(watch) = &mut self.watch {
-            (watch.frame)(&self.core);
+            (watch.frame)(&self.core, &self.context);
         }
         let front = self.core.front();
         let drawn = gpu.draw(|| {
@@ -538,6 +612,7 @@ impl App {
                             modifiers: egui::Modifiers::NONE,
                         };
                         win.egui.egui_input_mut().events.push(release);
+                        self.pointer.let_go();
                     }
                 }
                 Action::Pick(pick) => ask(&win.window, &self.proxy, pick),
@@ -712,40 +787,8 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        match &event {
-            WindowEvent::CloseRequested => return self.hide(),
-            WindowEvent::RedrawRequested => return self.redraw(event_loop),
-            WindowEvent::ModifiersChanged(modifiers) => self.modifiers = modifiers.state(),
-            WindowEvent::KeyboardInput { event, .. } if self.shortcut(event) => return,
-            _ => {}
-        }
-        let (Some(win), Some(graphics)) = (&mut self.window, &self.graphics) else {
-            return;
-        };
-        if let WindowEvent::Resized(size) = &event {
-            win.config.width = size.width.max(1);
-            win.config.height = size.height.max(1);
-            if let Some(surface) = &win.surface {
-                surface.configure(&graphics.gpu.device, &win.config);
-            }
-            // In full screen it is the screen's, which is no size to open a window with. winit
-            // sets that state before the window grows and clears it after it has shrunk.
-            if win.window.fullscreen().is_none() {
-                let logical: LogicalSize<f64> = size.to_logical(win.window.scale_factor());
-                self.core.window = Some([logical.width, logical.height]);
-            }
-        }
-        let response = win.egui.on_window_event(&win.window, &event);
-        if matches!(
-            event,
-            WindowEvent::CursorMoved { .. }
-                | WindowEvent::MouseWheel { .. }
-                | WindowEvent::PinchGesture { .. }
-        ) {
-            win.pace.step();
-        }
-        if response.repaint {
-            self.request_redraw();
+        for event in self.hear(event).into_iter().flatten() {
+            self.handle(event_loop, event);
         }
     }
 
@@ -758,9 +801,14 @@ impl ApplicationHandler<UserEvent> for App {
         if self.dock.is_due(now) {
             platform::show_app_icon();
         }
+        self.look(event_loop, now);
         let due = self.window.as_ref().and_then(|win| win.pace.wake());
-        let again = self.dock.next();
-        let wake = self.repaint_at.into_iter().chain(due).chain(again).min();
+        let later = [due, self.dock.next(), self.pointer.due()];
+        let wake = self
+            .repaint_at
+            .into_iter()
+            .chain(later.into_iter().flatten())
+            .min();
         event_loop.set_control_flow(match wake.filter(|_| !self.hidden) {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,
