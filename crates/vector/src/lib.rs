@@ -23,7 +23,7 @@ mod track;
 mod view_box;
 
 pub use coarse::directions;
-pub use corners::{Corners, Radii};
+pub use corners::{Corners, Radii, Sliver};
 pub use dash::{Dashes, MAX_LENGTHS};
 pub use join::{Joined, Op};
 pub use kurbo;

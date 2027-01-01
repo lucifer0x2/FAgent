@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendFile, cp, mkdir, mkdtemp, rm } from "node:fs/promises";
+import { appendFile, cp, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,14 +52,14 @@ test("source guard detects mutations, additions and removal", () => {
   assert.deepEqual(changed({ a: "1", b: "2" }, { a: "3", c: "4" }).sort(), ["a", "b", "c"]);
   assert.deepEqual(changed({ a: "1" }, { a: "1" }), []);
 });
-test("source guard sees the vendored Vello crate", async () => {
-  const root = resolve(here, "../.."), file = "vendor/vello_common/src/flatten_simd.rs";
+test("source guard sees another commit of the Vello crates", async () => {
+  const root = resolve(here, "../.."), file = "Cargo.lock";
   const before = await identities(root, here);
-  assert.ok(before[file]); assert.ok(before["vendor/vello_common/Cargo.toml"]);
+  assert.ok(before[file]);
   const copy = await mkdtemp(join(tmpdir(), "icc-sources-"));
   try {
     for (const name of Object.keys(before)) await cp(join(root, name), join(copy, name));
-    await appendFile(join(copy, file), "// changed\n");
+    await appendFile(join(copy, file), "# changed\n");
     const after = await identities(copy, join(copy, "spikes/native-icc-parity"));
     assert.deepEqual(changed(before, after), [file]);
   } finally { await rm(copy, { recursive: true, force: true }); }
@@ -84,4 +84,10 @@ test("borrowed Chromium oracle closes temporary resources on failed capture", as
     }), /injected capture failure/);
     await assert.rejects(fetch(origin));
   } finally { await rm(out, { force: true, recursive: true }); }
+});
+test("the Vello crates are those of the product", async () => {
+  const pins = async (manifest) => (await readFile(manifest, "utf8")).match(/^vello_(common|cpu) = \{ git.*$/gm).sort();
+  const own = await pins(join(here, "Cargo.toml"));
+  assert.equal(own.length, 2);
+  assert.deepEqual(own, await pins(resolve(here, "../../Cargo.toml")));
 });

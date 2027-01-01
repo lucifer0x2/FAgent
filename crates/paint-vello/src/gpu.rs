@@ -6,6 +6,7 @@ use crate::lines::Lines;
 use crate::outlines::Outlines;
 use crate::painter::{GlyphRun, Painter};
 use std::sync::Arc;
+use vello_common::blurred_rounded_rect::BlurredCorners;
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
@@ -55,11 +56,11 @@ impl Painter for GpuPainter<'_> {
         &mut self,
         path: &BezPath,
         rect: &Rect,
-        radius: f32,
+        corners: BlurredCorners,
         std_dev: f32,
         invert: bool,
     ) {
-        Painter::fill_blurred_rounded_rect_in(self.scene, path, rect, radius, std_dev, invert);
+        Painter::fill_blurred_rounded_rect_in(self.scene, path, rect, corners, std_dev, invert);
     }
     fn push_clip_layer(&mut self, path: &BezPath) {
         self.scene.push_clip_layer(path);

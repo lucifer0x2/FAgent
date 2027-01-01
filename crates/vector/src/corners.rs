@@ -10,7 +10,7 @@
 //!
 //! The outline at a distance (the edges of a stroke, a shadow with spread) has the same arc with
 //! another radius and starts as far beyond it as before: [`Corners::with_radii`].
-use kurbo::{BezPath, Point, Rect, Size};
+use kurbo::{BezPath, CubicBez, ParamCurve, Point, Rect, Size};
 
 /// `[rx, ry]` of each corner, clockwise from the top left.
 pub type Radii = [[f64; 2]; 4];
@@ -40,6 +40,48 @@ struct Smooth {
     amount: f64,
     /// How far beyond its radius the corner starts, on both edges.
     ease: f64,
+}
+
+/// What a smoothed corner lacks of a round one beside one of its edges; there is the same beside the
+/// other one. That is small and thin: a blur shows no more of it than this.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Sliver {
+    pub area: f64,
+    /// The distance of its middle from the corner of the box, along the edge.
+    pub along: f64,
+    /// The distance of its middle from the edge.
+    pub inside: f64,
+    /// The variance of its area along the edge.
+    pub variance: f64,
+}
+
+impl Sliver {
+    /// Of a corner whose arc has the radius `r`, with [`Corners::curve`].
+    fn of(r: f64, curve: [[f64; 2]; 10]) -> Self {
+        /// Parts of the cubic from the edge to the arc.
+        const STEPS: usize = 24;
+        let [a, b, c, d] = [0, 1, 2, 3].map(|i| Point::from((curve[i][0], curve[i][1])));
+        let cubic = CubicBez::new(a, b, c, d);
+        let points: [Point; STEPS + 1] =
+            std::array::from_fn(|i| cubic.eval(i as f64 / STEPS as f64));
+        // Strips across the edge: their area, where they are, and their middle.
+        let strips = points.windows(2).map(|ends| {
+            let middle = ends[0].midpoint(ends[1]);
+            let short = (r - middle.x).max(0.0);
+            let round = r - (r * r - short * short).max(0.0).sqrt();
+            let area = (middle.y - round) * (ends[0].x - ends[1].x);
+            (area.max(0.0), middle.x, (middle.y + round) / 2.0)
+        });
+        let sum = |of: &dyn Fn((f64, f64, f64)) -> f64| strips.clone().map(of).sum::<f64>();
+        let area = sum(&|(area, ..)| area).max(f64::MIN_POSITIVE);
+        let along = sum(&|(area, x, _)| area * x) / area;
+        Self {
+            area,
+            along,
+            inside: sum(&|(area, _, y)| area * y) / area,
+            variance: sum(&|(area, x, _)| area * (x - along).powi(2)) / area,
+        }
+    }
 }
 
 /// The edges of a box: the corners at their ends, and which of `[width, height]` they are.
@@ -147,16 +189,48 @@ impl Corners {
         self.smooth.iter().map(widest).fold(0.0, f64::max)
     }
 
-    /// How far a filled outline and that one are apart at the most, as a part of full strength,
-    /// when both are blurred with the standard deviation `sigma`: slivers as wide as
-    /// [`Corners::from_round`] and about as long as the corners' easing.
+    /// What lies between the corner that starts furthest from its arc and that arc, along one of its
+    /// edges. `None` when there is nothing.
+    pub fn sliver(&self) -> Option<Sliver> {
+        let furthest = |a: usize, b: usize| {
+            if self.smooth[b].ease > self.smooth[a].ease {
+                b
+            } else {
+                a
+            }
+        };
+        let i = (0..4).fold(0, furthest);
+        let (is_smooth, r) = (self.smooth[i].amount > 0.0, self.radii[i][0]);
+        (is_smooth && r > 0.0).then(|| Sliver::of(r, self.curve(i)))
+    }
+
+    /// How far a filled outline and the one with round corners of the same radii are apart at the most,
+    /// as a part of full strength, when both are blurred with the standard deviation `sigma`: slivers as
+    /// wide as [`Corners::from_round`] and about as long as the corners' easing.
     pub fn from_round_blurred(&self, sigma: f64) -> f64 {
-        let ease = self
-            .smooth
-            .iter()
-            .fold(0.0, |most: f64, s| most.max(s.ease));
+        let ease = self.ease();
         let line = self.from_round() / (sigma * std::f64::consts::TAU.sqrt());
         line.min(1.0) * ease / (ease + 1.2 * sigma)
+    }
+
+    /// What is left of [`Corners::from_round_blurred`] when the area, middle and variance of
+    /// [`Corners::sliver`] are taken into account, for each corner as large as its radius is.
+    pub fn from_slivers_blurred(&self, sigma: f64) -> f64 {
+        let largest = self.largest();
+        let ease = self.ease();
+        // The others are the same shape, unless their edges have no room for that.
+        let same = |(r, smooth): (&[f64; 2], &Smooth)| {
+            (smooth.ease * largest - ease * r[0]).abs() <= 0.05 * ease * largest
+        };
+        let left = match self.radii.iter().zip(&self.smooth).all(same) {
+            true => (0.022 * ease / sigma).min(1.0),
+            false => 1.0,
+        };
+        left * self.from_round_blurred(sigma)
+    }
+
+    fn ease(&self) -> f64 {
+        self.smooth.iter().fold(0.0, |most, s| most.max(s.ease))
     }
 
     /// Corners for a box of `size` that they may be too large for.

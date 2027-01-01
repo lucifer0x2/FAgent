@@ -338,7 +338,7 @@ fn pages_panned_show_what_a_first_look_would() {
     assert!(most <= 5, "{most} of 255");
 }
 
-/// Vello blurs this one with a filter, in a layer larger than the view.
+/// This one is computed. A filter would need a layer larger than the view.
 #[test]
 fn a_strong_shadow_far_zoomed_in_does_not_empty_the_board() {
     let Some(gpu) = gpu() else { return };
@@ -408,6 +408,16 @@ fn a_pan_inside_a_clip_keeps_what_many_faint_fills_add_up_to() {
     assert!(most <= 2, "{count} pixels, {most} of 255");
 }
 
+/// The outline of a box as a vector: its shadow goes through the filter, and that of the box does not.
+fn outline(at: [u32; 4], more: serde_json::Value) -> serde_json::Value {
+    let [x, y, width, height] = at;
+    let mut look = json!({"x":x,"y":y,"width":width,"height":height,"viewBox":[width, height],
+        "path":format!("M0 0H{width}V{height}H0Z"),"fill":"#ffffff"});
+    let more = more.as_object().unwrap().clone();
+    look.as_object_mut().unwrap().extend(more);
+    look
+}
+
 /// A filter needs more than a layer texture may have for a wide blur, or is not asked for it.
 #[test]
 fn a_wide_blur_over_a_4k_view_is_drawn_whole_and_panned() {
@@ -415,9 +425,17 @@ fn a_wide_blur_over_a_4k_view_is_drawn_whole_and_panned() {
     // Device px per scene px, and where the upper left corner of the card is in the window.
     const DEVICE: f64 = 16.0;
     const CORNER: (f64, f64) = (240.0, 300.0);
-    for (blur, divides) in [(40.0, true), (64.0, false)] {
-        let look = json!({"x":40,"y":40,"width":900,"height":500,"fill":"#ffffff",
-            "shadow":[{"x":0,"y":6,"blur":blur,"color":"#1d2433"}]});
+    for (kind, blur, divides) in [
+        ("vector", 40.0, true),
+        ("vector", 64.0, false),
+        ("frame", 40.0, false),
+        ("frame", 64.0, false),
+    ] {
+        let shadow = json!([{"x":0,"y":6,"blur":blur,"color":"#1d2433"}]);
+        let look = match kind {
+            "vector" => outline([40, 40, 900, 500], json!({ "shadow": shadow })),
+            _ => json!({"x":40,"y":40,"width":900,"height":500,"fill":"#ffffff","shadow":shadow}),
+        };
         let mut tab = fixture::tab(json!([
             node("home", None, "page", json!({})),
             node(
@@ -427,7 +445,7 @@ fn a_wide_blur_over_a_4k_view_is_drawn_whole_and_panned() {
                 json!({"width":1000,"height":600,"fill":"#ff0000",
                 "layout":{"mode":"free"}})
             ),
-            node("card", Some("one"), "frame", look),
+            node("card", Some("one"), kind, look),
         ]));
         tab.set_pixels_per_point(SCALE.into());
         fixture::load(&mut tab);
@@ -443,7 +461,11 @@ fn a_wide_blur_over_a_4k_view_is_drawn_whole_and_panned() {
         let mut window = Window::sized(&gpu, size);
         window.draw(&mut tab);
         let divided = window.painter.board.vello.divided;
-        assert_eq!(divided > 0, divides, "blur {blur}: divided {divided} times");
+        assert_eq!(
+            divided > 0,
+            divides,
+            "{kind}, blur {blur}: divided {divided} times"
+        );
         let first = window.pixels();
         let at = |x: u32, y: u32| {
             let pixel = &first[((y * size[0] + x) * 4) as usize..][..4];
@@ -464,8 +486,9 @@ fn a_wide_blur_over_a_4k_view_is_drawn_whole_and_panned() {
             let mixed = [(255.0, 29.0), (0.0, 36.0), (0.0, 51.0)]
                 .map(|(ground, shadow)| ground + shown * (shadow - ground));
             let pixel = at(x, y);
-            println!("blur {blur} at {x}, {y}: {pixel:?}, expected {mixed:.0?}");
-            let near = |(a, b): (f64, f64)| (a - b).abs() <= 12.0;
+            println!("{kind}, blur {blur} at {x}, {y}: {pixel:?}, expected {mixed:.0?}");
+            let most = if kind == "vector" { 12.0 } else { 2.0 };
+            let near = |(a, b): (f64, f64)| (a - b).abs() <= most;
             assert!(
                 pixel.into_iter().zip(mixed).all(near),
                 "blur {blur} at {x}, {y}: {pixel:?}, not {mixed:.0?}"
@@ -481,7 +504,7 @@ fn a_wide_blur_over_a_4k_view_is_drawn_whole_and_panned() {
     }
 }
 
-/// A card with a photo and a shadow so strong that only the filter may draw it.
+/// A card with a photo, over the shadow of an outline of the same size, which the filter draws.
 fn photo(gpu: &Gpu, window: &mut Window<'_>) -> (Tab, fagent_paint_vello::vello_common::TextureId) {
     let mut tab = fixture::tab(json!([
         node("home", None, "page", json!({})),
@@ -493,12 +516,20 @@ fn photo(gpu: &Gpu, window: &mut Window<'_>) -> (Tab, fagent_paint_vello::vello_
             "layout":{"mode":"free"}})
         ),
         node(
+            "a-shade",
+            Some("one"),
+            "vector",
+            outline(
+                [40, 40, 900, 500],
+                json!({"shadow":[{"x":0,"y":6,"blur":50,"color":"#1d2433"}]})
+            )
+        ),
+        node(
             "card",
             Some("one"),
             "frame",
             json!({"x":40,"y":40,"width":900,"height":500,
-            "fill":"#ffffff","layout":{"mode":"free"},
-            "shadow":[{"x":0,"y":6,"blur":50,"color":"#1d2433"}]})
+            "fill":"#ffffff","layout":{"mode":"free"}})
         ),
         node(
             "image",

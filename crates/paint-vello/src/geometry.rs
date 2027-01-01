@@ -2,7 +2,8 @@
 //! and shadows need, are [`Corners`], which the SVG export and the desktop app's outlines share.
 use fagent_layout::{Bounds, SceneNode};
 pub(crate) use fagent_vector::Corners;
-use vello_common::kurbo::{BezPath, Rect, Size};
+use vello_common::blurred_rounded_rect::{BlurredCorners, Sliver};
+use vello_common::kurbo::{BezPath, Rect, RoundedRectRadii, Size};
 
 pub(crate) fn rect(b: &Bounds) -> Rect {
     let (x, y) = (f64::from(b.x), f64::from(b.y));
@@ -47,8 +48,18 @@ pub(crate) fn polygon(points: &[[f64; 2]]) -> BezPath {
     p
 }
 
-/// The circular radius Vello's blurred rounded rect accepts: exact when every
-/// corner matches, otherwise the mean (documented P0 approximation).
-pub(crate) fn single_radius(r: Corners) -> f32 {
-    (r.radii().iter().map(|c| c[0] + c[1]).sum::<f64>() / 8.0) as f32
+/// `r` as Vello's computed blur takes them. A corner that is not as wide as it is high gets the mean
+/// radius.
+pub(crate) fn blurred(r: Corners) -> BlurredCorners {
+    let [a, b, c, d] = r.radii().map(|c| (c[0] + c[1]) / 2.0);
+    let sliver = r.sliver().map(|sliver| Sliver {
+        area: sliver.area as f32,
+        along: sliver.along as f32,
+        inside: sliver.inside as f32,
+        variance: sliver.variance as f32,
+    });
+    BlurredCorners {
+        radii: RoundedRectRadii::new(a, b, c, d),
+        sliver: sliver.unwrap_or_default(),
+    }
 }

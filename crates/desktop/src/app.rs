@@ -27,6 +27,7 @@ use winit::{
     window::{CursorIcon, Fullscreen, Window, WindowId},
 };
 
+mod dock;
 mod recovery;
 mod revival;
 
@@ -142,6 +143,7 @@ pub struct App {
     latch: Latch,
     trackpad: Trackpad,
     revival: Revival,
+    dock: dock::Picture,
     /// When egui asked for a later repaint.
     repaint_at: Option<Instant>,
     /// Why the app could not start or go on; `main` reports it.
@@ -204,6 +206,7 @@ pub fn run_watched(
         latch: Latch::default(),
         trackpad: Trackpad::default(),
         revival: Revival::default(),
+        dock: dock::Picture::default(),
         repaint_at: None,
         failure: None,
         watch,
@@ -300,6 +303,7 @@ impl App {
             graphics.painter.release_board(&graphics.gpu);
         }
         platform::set_hidden(true);
+        self.dock.hidden(Instant::now());
         self.hidden = true;
     }
 
@@ -309,6 +313,7 @@ impl App {
         };
         platform::set_hidden(false);
         platform::show_app_icon();
+        self.dock.shown(Instant::now());
         // Else the next frame makes the GPU half anew, and the surface with it.
         if win.surface.is_none() && !self.revival.is_due() {
             win.open_surface(&graphics.gpu);
@@ -731,6 +736,7 @@ impl ApplicationHandler<UserEvent> for App {
     fn new_events(&mut self, _: &ActiveEventLoop, cause: StartCause) {
         if cause == StartCause::Init {
             platform::show_app_icon();
+            self.dock.shown(Instant::now());
             match Tray::new() {
                 Ok(tray) => self.tray = Some(tray),
                 Err(error) => eprintln!("tray: {error}"),
@@ -792,10 +798,17 @@ impl ApplicationHandler<UserEvent> for App {
             self.repaint_at = None;
             self.request_redraw();
         }
+        if self.dock.is_due(now) {
+            platform::show_app_icon();
+        }
         self.look(event_loop, now);
         let due = self.window.as_ref().and_then(|win| win.pace.wake());
-        let look = self.pointer.due();
-        let wake = self.repaint_at.into_iter().chain(due).chain(look).min();
+        let later = [due, self.dock.next(), self.pointer.due()];
+        let wake = self
+            .repaint_at
+            .into_iter()
+            .chain(later.into_iter().flatten())
+            .min();
         event_loop.set_control_flow(match wake.filter(|_| !self.hidden) {
             Some(at) => ControlFlow::WaitUntil(at),
             None => ControlFlow::Wait,

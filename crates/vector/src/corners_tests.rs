@@ -339,25 +339,48 @@ fn a_blur_of_round_corners_is_no_further_off_than_it_says() {
     for smoothing in [0.3, 0.6, 1.0] {
         let shape = corners(BOX, [radius; 4], smoothing);
         let (smooth, round) = (shape.path(BOX), corners(BOX, [radius; 4], 0.0).path(BOX));
-        // The cells of one corner that only the round one covers.
-        const CELL: f64 = 0.25;
-        let at = |i: i32| (f64::from(i) + 0.5) * CELL;
-        let cells = (0..320).flat_map(|y| (0..320).map(move |x| Point::new(at(x), at(y))));
+        // The cells beside one edge of a corner that only the round one covers. They are much thinner
+        // than a pixel.
+        const CELL: [f64; 2] = [0.5, 0.04];
+        let at = |x: i32, y: i32| {
+            Point::new(
+                (f64::from(x) + 0.5) * CELL[0],
+                (f64::from(y) + 0.5) * CELL[1],
+            )
+        };
+        let cells = (0..300).flat_map(|y| (0..160).map(move |x| at(x, y)));
         let only =
             |p: &Point| kurbo::Shape::contains(&round, *p) && !kurbo::Shape::contains(&smooth, *p);
-        let sliver: Vec<Point> = cells.filter(only).collect();
+        let sliver = cells.filter(only);
+        let sliver: Vec<Point> = sliver.flat_map(|p| [p, Point::new(p.y, p.x)]).collect();
         for sigma in [4.0, 8.0, 16.0, 40.0] {
             let blurred = |at: Point| {
                 let part = |p: &Point| (-(*p - at).hypot2() / (2.0 * sigma * sigma)).exp();
-                let sum = sliver.iter().map(part).sum::<f64>() * CELL * CELL;
+                let sum = sliver.iter().map(part).sum::<f64>() * CELL[0] * CELL[1];
                 sum / (std::f64::consts::TAU * sigma * sigma)
             };
             let points = (-5..20).flat_map(|y| (-5..20).map(move |x| (x, y)));
             let points = points.map(|(x, y)| Point::new(f64::from(x) * 3.0, f64::from(y) * 3.0));
-            let off = points.map(blurred).fold(0.0, f64::max);
+            let off = points.clone().map(blurred).fold(0.0, f64::max);
             let most = shape.from_round_blurred(sigma);
             assert!(off <= most, "{smoothing} {sigma}: {off} {most}");
             assert!(off > 0.3 * most, "{smoothing} {sigma}: {off} {most}");
+
+            // As one bell for each sliver.
+            let one = shape.sliver().unwrap();
+            let long = (sigma * sigma + one.variance).sqrt();
+            let bell = |x: f64, y: f64| {
+                let (x, y) = ((x - one.along) / long, (y - one.inside) / sigma);
+                (-(x * x + y * y) / 2.0).exp()
+            };
+            let strength = one.area / (std::f64::consts::TAU * long * sigma);
+            let left = |p: Point| (blurred(p) - strength * (bell(p.x, p.y) + bell(p.y, p.x))).abs();
+            let left = points.map(left).fold(0.0, f64::max);
+            let most = shape.from_slivers_blurred(sigma);
+            assert!(
+                left <= most + 2e-4,
+                "{smoothing} {sigma}: {left} {most} of {off}"
+            );
         }
     }
 }

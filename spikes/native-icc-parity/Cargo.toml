@@ -25,7 +25,8 @@ image = { version = "=0.25.10", default-features = false, features = ["png", "jp
 moxcms = { version = "=0.8.1", default-features = false, features = ["lut"] }
 jpeg-decoder = { version = "=0.3.2", default-features = false, features = ["platform_independent"] }
 
-# The fork that the product's export is built with (vendor/README.md): the patch of the root
-# manifest does not reach this workspace.
+# The fork that the product's export is built with, at the same commit: the patch of the root manifest does
+# not reach this workspace.
 [patch.crates-io]
-vello_common = { path = "../../vendor/vello_common" }
+vello_common = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "b8fd1693e9a90f1a80783891d2da76086d6090f8" }
+vello_cpu = { git = "https://github.com/lucifer0x2/fagent-vello", rev = "b8fd1693e9a90f1a80783891d2da76086d6090f8" }

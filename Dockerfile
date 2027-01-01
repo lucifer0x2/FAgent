@@ -20,13 +20,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
         --version 0.2.129 --locked --root /opt/wasm-bindgen
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
-# The forks of Vello crates that Cargo.toml patches in.
-COPY vendor vendor
 # Workspace members outside crates/ (Task 29 and 47 spikes): cargo loads every member manifest.
 COPY spikes/vello-gpu/wasm spikes/vello-gpu/wasm
 COPY spikes/desktop-shell spikes/desktop-shell
 COPY scripts/build-scene-wasm.sh scripts/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target/scene-wasm \
     WASM_BINDGEN=/opt/wasm-bindgen/bin/wasm-bindgen \
     sh scripts/build-scene-wasm.sh /out/scene-wasm /src/target/scene-wasm
@@ -35,6 +34,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
 FROM scene-wasm AS engine-wasm
 COPY scripts/build-engine-wasm.sh scripts/
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target/engine-wasm \
     WASM_BINDGEN=/opt/wasm-bindgen/bin/wasm-bindgen \
     sh scripts/build-engine-wasm.sh /out/engine-wasm /src/target/engine-wasm
@@ -44,8 +44,6 @@ ARG FAGENT_RENDER_BACKEND
 WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY crates crates
-# The forks of Vello crates that Cargo.toml patches in.
-COPY vendor vendor
 # Workspace members outside crates/ (Task 29 and 47 spikes): cargo loads every member manifest.
 COPY spikes/vello-gpu/wasm spikes/vello-gpu/wasm
 COPY spikes/desktop-shell spikes/desktop-shell
@@ -56,7 +54,9 @@ COPY renderer/fonts renderer/fonts
 # pipeline fingerprint (crates/server/src/fingerprint.rs) look for
 # <workspace>/target/debug/layout-step, and it is the build the native acceptance runs verified.
 # The server itself is a release build.
+# A git cache of its own: the wasm stages run beside this one, and cargo's lock lies outside of the mount.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=cargo-git-rust,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
     case "$FAGENT_RENDER_BACKEND" in chromium|vello) ;; \
       *) echo "FAGENT_RENDER_BACKEND must be chromium or vello" >&2; exit 1 ;; esac \
@@ -79,8 +79,7 @@ COPY renderer renderer
 COPY web web
 COPY --from=scene-wasm /out/scene-wasm web/public/scene-wasm
 COPY --from=engine-wasm /out/engine-wasm /tmp/engine-wasm
-COPY scripts/compress-scene-wasm.mjs scripts/package-engine-wasm.mjs scripts/
-COPY vendor/vello_gpu/LICENSE-MIT vendor/vello_gpu/
+COPY scripts/compress-scene-wasm.mjs scripts/package-engine-wasm.mjs scripts/LICENSE-vello.txt scripts/
 RUN node scripts/package-engine-wasm.mjs /tmp/engine-wasm web/public/engine-wasm \
     && node scripts/compress-scene-wasm.mjs web/public/scene-wasm \
     && if [ "$FAGENT_RENDER_BACKEND" = chromium ]; then npm run build:renderer; fi \

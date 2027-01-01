@@ -5,7 +5,7 @@ use crate::geometry::Corners;
 use crate::paint;
 use crate::{encode, EncodeOptions, EncodeStats, PaintScene, Resources, Shadows};
 use serde_json::{json, Value};
-use vello_common::kurbo::{Affine, Rect};
+use vello_common::kurbo::{Affine, Rect, RoundedRectRadii};
 use vello_common::peniko::ImageAlphaType;
 use vello_cpu::{Pixmap, RenderContext};
 
@@ -110,16 +110,10 @@ fn corner_radii_shrink_by_one_css_factor() {
         Corners::round([[10.0, 5.0]; 4]),
     );
     assert_eq!(r.radii(), [[5.0, 2.5]; 4]);
-    assert!(
-        (geometry::single_radius(Corners::round([
-            [2.0, 2.0],
-            [4.0, 4.0],
-            [2.0, 2.0],
-            [4.0, 4.0]
-        ])) - 3.0)
-            .abs()
-            < 1e-6
-    );
+    let radii = Corners::round([[2.0, 2.0], [4.0, 4.0], [2.0, 6.0], [0.0, 0.0]]);
+    let blurred = geometry::blurred(radii);
+    assert_eq!(blurred.radii, RoundedRectRadii::new(2.0, 4.0, 4.0, 0.0));
+    assert_eq!(blurred.sliver.area, 0.0);
 }
 
 #[test]

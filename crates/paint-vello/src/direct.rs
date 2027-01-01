@@ -22,6 +22,7 @@ use crate::prepared::Prepared;
 use crate::resources::Resources;
 use crate::shadow::Shadows;
 use crate::{cull, decoration, geometry};
+pub(crate) use blur::Computed;
 use fagent_layout::SceneNode;
 use part::is_empty;
 pub(crate) use part::Part;

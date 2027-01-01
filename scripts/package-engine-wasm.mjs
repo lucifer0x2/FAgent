@@ -20,10 +20,7 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, constants, gzipSync } from "node:zlib";
 
-const VELLO_LICENSE = new URL(
-  "../vendor/vello_gpu/LICENSE-MIT",
-  import.meta.url,
-);
+const VELLO_LICENSE = new URL("./LICENSE-vello.txt", import.meta.url);
 
 export function packageEngineWasm(input, output) {
   const glue = readFileSync(join(input, "fagent_engine_wasm.js"));
