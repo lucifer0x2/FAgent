@@ -53,12 +53,12 @@ The painter offers clip, opacity and filter layers only (`crates/paint-vello/src
 H is `https://help.figma.com/hc/en-us/articles/`, D is `https://developers.figma.com/docs/plugins/`.
 
 1. H`360039956434`. Refused in `crates/scene-input/src/validate/paint.rs:68` and `validate/prop_keys.rs:40`. Text goes to
-   the strip threads only with a solid colour (`vendor/vello_gpu/src/scene.rs:588`), so gradient text takes the slower way.
+   the strip threads only with a solid colour (`vello_gpu/src/scene.rs:588`), so gradient text takes the slower way.
 2. H`360040028034`, D`api/Paint/`. Only `image` nodes hold images, without tiles (`crates/paint-vello/src/image.rs:55-56`).
 3. H`360041488473`, D`api/Effect/`. The Gaussian filter layer draws shadows already (`crates/paint-vello/src/shadow.rs`).
 4. As 3. Vello has no input for the backdrop. Drawing the backdrop again in a blurred layer may do; not tried.
 5. H`34208860210199`. `crates/layout/src/model/fill.rs:49-61` has linear and radial; the feature `gradient_sweep` is off
-   (`vendor/vello_gpu/src/scene.rs:1431`).
+   (`vello_gpu/src/scene.rs:1431`).
 6. H`360040667874`, D`api/BlendMode/`. `push_blend_layer` exists (`scene.rs:1149`); "plus darker" has no mode in Vello.
 7. H`360049283914`. Colours have to be solid (`crates/layout/src/model/stroke.rs:116`).
 8. H`360039956634`. Only `liga` and `clig` are switched, by letter spacing (`crates/text/src/shaping.rs`).

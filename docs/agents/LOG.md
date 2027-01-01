@@ -105,3 +105,8 @@ Append-only. Rules for entries:
 - Decided by the user: PostgreSQL saves the time of commits now; the public viewer shows history too, deleted content included; the first comparison is a frame against its own past, without instance against component. [Task 62](../../tasks/62-desktop-dev-mode.md), phase 4.
 - Built and reviewed once: the board says distances, paddings and gaps, with a menu and a Dev Mode switch (`</>`, Shift + D; asked for by the user); the settings page connects Claude Code and Codex, and `get_selection` tells agents what is selected; PostgreSQL stores the time of commits. The review found 12 things, two of them important; all are fixed.
 - Open: the user has not tried it. Nothing was tried with a real mouse or trackpad, nor with a session of an agent that is logged in; `pan_bench -- --window` and `delay_check` were not run (off screen there is no difference to before). `postgres_statements` fails, also before this.
+
+### Vello crates in a repository of their own — 2026-12-31
+
+- Asked by the user, so that a problem can be traced to one side and read there: `vendor/` is now [fagent-vello](https://github.com/lucifer0x2/fagent-vello), public, with its history. FAgent takes `vello_gpu`, `vello_common` and, new, `vello_gpu_shaders` from one commit of it (`[patch.crates-io]`). Chosen by the user over a fork of upstream's whole repository.
+- The files are the same as before. Passed: the crates' own tests there, the desktop's and the painter's here. Docker was not built: the image now fetches from GitHub.

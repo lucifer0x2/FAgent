@@ -57,7 +57,7 @@ comparator tests are authored sources, not checked-in binary goldens.
   and spawned browser PID; `ps` reads only that PID's executable/arguments (the
   pinned build disables `Browser.getBrowserCommandLine`). The nominal Playwright
   executable is distinguished from the actual headless executable.
-- Changes to render (including `icc.rs` / `images.rs`), text, layout, the vendored
+- Changes to render (including `icc.rs` / `images.rs`), text, layout, the forked
   `vello_common`, manifests, root lock or borrowed G3 sources invalidate the run as
   **INCONCLUSIVE_SOURCE_DRIFT**. No polling another worker or deploying to settle it.
 

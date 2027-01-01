@@ -9,7 +9,7 @@ Check this list before adding a dependency, engine or storage design: each entry
 - **Rust driving Chromium over CDP** — considered 2026-10-29 as a way to drop Node. Rejected: not pure Rust and still needs Chromium. Never built.
 - **Skia C++ (`skia-safe`), Cairo/Pango, Python rasterisers** — listed in the 2026-10-29 export study and rejected as not pure Rust. Never built; no benchmark exists.
 - **`vello_gpu` for native server export** — rejected 2026-11-17: raster is under 40% of a job (at most 51 ms on the largest frame), GPU readback and device startup would cost more, and GPU float output breaks deterministic cache identity. `vello_gpu` runs only in the browser viewer.
-- **Vello's compute renderer (`vello`) in place of `vello_gpu`** — a trial for the desktop app was declined by the user on 2026-12-25, before anything was built: the renderer stays, with a fork of `vello_gpu` in `vendor/` (`docs/research/native-zoom-options.md`).
+- **Vello's compute renderer (`vello`) in place of `vello_gpu`** — a trial for the desktop app was declined by the user on 2026-12-25, before anything was built: the renderer stays, with a fork of `vello_gpu` (`docs/research/native-zoom-options.md`).
 - **Graphite (node-graph editor) as renderer or dependency** — source review only, 2026-11-04; nothing was built. Rejected: alpha, no CPU raster path, headless export needs a GPU adapter, no auto-layout, and its text line breaking does not match Chrome. Only the Vello library was kept from that review.
 - **RustyBuzz / `ttf-parser`** — rejected as the text stack in the 2026-10-29 study (upstream archived or in maintenance mode); HarfRust is used instead (`crates/text`).
 
