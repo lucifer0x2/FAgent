@@ -34,7 +34,7 @@ pub fn card<P: Painter>(p: &mut P, n: &SceneNode, shadows: impl IntoIterator<Ite
         p.fill_blurred_rounded_rect_in(
             &source.inflate(reach, reach).to_path(0.1),
             &source,
-            geometry::single_radius(radius),
+            geometry::blurred(radius),
             shadow.sigma as f32,
             false,
         );

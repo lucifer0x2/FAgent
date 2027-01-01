@@ -4,6 +4,7 @@ use crate::encode::Encoder;
 use crate::lines::Lines;
 use crate::outlines::Outlines;
 use std::sync::Arc;
+use vello_common::blurred_rounded_rect::BlurredCorners;
 use vello_common::filter_effects::Filter;
 use vello_common::kurbo::{Affine, BezPath, Rect};
 use vello_common::paint::PaintType;
@@ -43,7 +44,7 @@ pub trait Painter {
         &mut self,
         path: &BezPath,
         rect: &Rect,
-        radius: f32,
+        corners: BlurredCorners,
         std_dev: f32,
         invert: bool,
     );
@@ -157,11 +158,11 @@ macro_rules! vello_painter {
                 &mut self,
                 path: &BezPath,
                 rect: &Rect,
-                radius: f32,
+                corners: BlurredCorners,
                 std_dev: f32,
                 invert: bool,
             ) {
-                <$ty>::fill_blurred_rounded_rect_in(self, path, rect, radius, std_dev, invert);
+                <$ty>::fill_blurred_rounded_rect_in(self, path, rect, corners, std_dev, invert);
             }
             fn push_clip_layer(&mut self, path: &BezPath) {
                 <$ty>::push_clip_layer(self, path);

@@ -242,7 +242,7 @@ fn a_blur_over_a_rectangle_looks_as_over_its_path() {
                     } else {
                         source
                     };
-                    let (radius, blur) = (radius as f32, blur as f32);
+                    let blur = blur as f32;
                     scene.fill_blurred_rounded_rect_in(&area, &source, radius, blur, invert);
                 })
             });

@@ -169,7 +169,7 @@ pub struct DrawStats {
 }
 
 const BACKDROP_SHADOW: Color = Color::from_rgba8(29, 36, 51, 31); // #1d2433 at 0.12
-const BACKDROP_BLUR_SIGMA: f64 = 10.0; // Konva shadowBlur 20
+const BACKDROP_BLUR_SIGMA: f64 = 7.07; // Konva shadowBlur 20, as Vello 0.4 drew it
 const BACKDROP_OFFSET_Y: f64 = 5.0;
 
 /// [`Backdrop::Card`], far shadow first; the same proportions as a 390 px wide phone screen of
@@ -178,34 +178,43 @@ const CARD_SHADOWS: [CardShadow; 2] = [
     CardShadow {
         color: Color::from_rgba8(0x13, 0x2f, 0x3c, 0x13),
         y: 17.14,
-        sigma: 14.29,
+        sigma: 10.1,
     },
     CardShadow {
         color: Color::from_rgba8(0x17, 0x2c, 0x41, 0x11),
         y: 2.86,
-        sigma: 4.29,
+        sigma: 3.03,
     },
 ];
 
+/// Under LOD a backdrop shadow of a smaller deviation than this, device px, is not drawn. It was half a
+/// pixel when Vello blurred by the deviation over √2, as those above allow for: they go at the same zoom.
+const LEAST_BACKDROP_BLUR: f64 = 0.5 * std::f64::consts::FRAC_1_SQRT_2;
+
+/// Whether a backdrop shadow of `sigma` is drawn in `view`.
+fn shows_shadow(view: &View, sigma: f64) -> bool {
+    !view.lod_on() || sigma * view.scale >= LEAST_BACKDROP_BLUR
+}
+
 /// Draws `frame`'s sheet or card with the frame's own transform.
 fn backdrop<P: Painter>(p: &mut P, frame: &Frame, view: &View) {
-    // Under LOD a backdrop shadow blurred by less than half a device px is not drawn.
-    let shown = |sigma: f64| !view.lod_on() || sigma * view.scale >= 0.5;
     match (view.backdrop, frame.node(frame.id())) {
         (Backdrop::Card, Some(root)) => {
-            let shadows = CARD_SHADOWS.into_iter().filter(|s| shown(s.sigma));
+            let shadows = CARD_SHADOWS
+                .into_iter()
+                .filter(|s| shows_shadow(view, s.sigma));
             card(p, root, shadows);
         }
         _ => {
             let sheet = Rect::new(0.0, 0.0, frame.placement.width, frame.placement.height);
-            if shown(BACKDROP_BLUR_SIGMA) {
+            if shows_shadow(view, BACKDROP_BLUR_SIGMA) {
                 let source = sheet + Vec2::new(0.0, BACKDROP_OFFSET_Y);
                 let reach = 3.0 * BACKDROP_BLUR_SIGMA + 1.0;
                 p.set_paint(BACKDROP_SHADOW.into());
                 p.fill_blurred_rounded_rect_in(
                     &source.inflate(reach, reach).to_path(0.1),
                     &source,
-                    0.0,
+                    0.0.into(),
                     BACKDROP_BLUR_SIGMA as f32,
                     false,
                 );
@@ -593,6 +602,28 @@ mod tests {
                 scale < LOD_GATE_SCALE,
                 "{scale}"
             );
+        }
+    }
+
+    #[test]
+    fn backdrop_shadows_go_at_the_zoom_where_they_always_did() {
+        let [far, near] = CARD_SHADOWS.map(|shadow| shadow.sigma);
+        // Where the deviations that were given for the same look, 10, 14.29 and 4.29, are half a pixel.
+        for (sigma, limit) in [
+            (BACKDROP_BLUR_SIGMA, 0.5 / 10.0),
+            (far, 0.5 / 14.29),
+            (near, 0.5 / 4.29),
+        ] {
+            let shows = |collapse_below_px, scale| {
+                let view = View {
+                    scale,
+                    collapse_below_px,
+                    ..View::default()
+                };
+                shows_shadow(&view, sigma)
+            };
+            assert!(shows(32.0, 1.01 * limit) && !shows(32.0, 0.99 * limit));
+            assert!(shows(0.0, 0.1 * limit), "without a level of detail");
         }
     }
 

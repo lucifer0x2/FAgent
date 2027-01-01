@@ -254,5 +254,5 @@ and Lato ([fixtures/fonts/Lato-OFL.txt](fixtures/fonts/Lato-OFL.txt); test fixtu
 the SIL Open Font License 1.1. The desktop app's icons are a subset of Material Symbols under the
 Apache License 2.0
 ([crates/desktop/assets/icons/LICENSE.txt](crates/desktop/assets/icons/LICENSE.txt)). What it draws
-with are changed copies of three [Vello](https://github.com/linebender/vello) crates, under their own
+with are changed copies of four [Vello](https://github.com/linebender/vello) crates, under their own
 licenses in [a repository of their own](https://github.com/lucifer0x2/fagent-vello).

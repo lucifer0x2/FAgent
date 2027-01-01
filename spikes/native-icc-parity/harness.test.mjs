@@ -85,7 +85,9 @@ test("borrowed Chromium oracle closes temporary resources on failed capture", as
     await assert.rejects(fetch(origin));
   } finally { await rm(out, { force: true, recursive: true }); }
 });
-test("the Vello crate is the one of the product", async () => {
-  const pin = async (manifest) => /^vello_common = (.*)$/m.exec(await readFile(manifest, "utf8"))[1];
-  assert.equal(await pin(join(here, "Cargo.toml")), await pin(resolve(here, "../../Cargo.toml")));
+test("the Vello crates are those of the product", async () => {
+  const pins = async (manifest) => (await readFile(manifest, "utf8")).match(/^vello_(common|cpu) = \{ git.*$/gm).sort();
+  const own = await pins(join(here, "Cargo.toml"));
+  assert.equal(own.length, 2);
+  assert.deepEqual(own, await pins(resolve(here, "../../Cargo.toml")));
 });

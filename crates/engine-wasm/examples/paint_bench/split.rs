@@ -14,6 +14,7 @@
 //! encoder does, so walk costs stay equal across variants.
 use crate::board::{self, ms, DEVICE};
 use fagent_engine_wasm::{draw, DrawStats, Model, View};
+use fagent_paint_vello::vello_common::blurred_rounded_rect::BlurredCorners;
 use fagent_paint_vello::vello_common::filter_effects::Filter;
 use fagent_paint_vello::vello_common::kurbo::{Affine, BezPath, Rect};
 use fagent_paint_vello::vello_common::paint::PaintType;
@@ -53,7 +54,14 @@ impl Painter for Null {
     fn fill_rect(&mut self, _: &Rect) {
         self.0.rects += 1;
     }
-    fn fill_blurred_rounded_rect_in(&mut self, path: &BezPath, _: &Rect, _: f32, _: f32, _: bool) {
+    fn fill_blurred_rounded_rect_in(
+        &mut self,
+        path: &BezPath,
+        _: &Rect,
+        _: BlurredCorners,
+        _: f32,
+        _: bool,
+    ) {
         self.0.blurred += 1;
         self.0.path_elements += path.elements().len();
     }
@@ -106,7 +114,14 @@ impl Painter for Dropping<'_> {
     fn fill_rect(&mut self, rect: &Rect) {
         Painter::fill_rect(&mut *self.ctx, rect);
     }
-    fn fill_blurred_rounded_rect_in(&mut self, p: &BezPath, r: &Rect, rad: f32, s: f32, i: bool) {
+    fn fill_blurred_rounded_rect_in(
+        &mut self,
+        p: &BezPath,
+        r: &Rect,
+        rad: BlurredCorners,
+        s: f32,
+        i: bool,
+    ) {
         Painter::fill_blurred_rounded_rect_in(&mut *self.ctx, p, r, rad, s, i);
     }
     fn push_clip_layer(&mut self, _: &BezPath) {

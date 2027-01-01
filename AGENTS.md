@@ -57,7 +57,7 @@ The active log is `docs/agents/LOG.md`; rejected technologies are listed in `doc
 | --- | --- |
 | `PLAN.md` | Before any implementation: product requirements and AC. |
 | `README.md`, `docs/GETTING-STARTED.md` | Setting up, running the app or connecting MCP (README is the overview; the guide has the details). |
-| [`fagent-vello`](https://github.com/lucifer0x2/fagent-vello) | Changing how Vello draws (`vello_gpu`, `vello_common`, shaders). Its README: which side a problem is on, and how to pin a commit here. |
+| [`fagent-vello`](https://github.com/lucifer0x2/fagent-vello) | Changing how Vello draws (`vello_gpu`, `vello_cpu`, shaders). Its README: which side a problem is on, and how to pin a commit here. |
 | `docs/ARCHITECTURE.md`, `docs/PERFORMANCE.md` | Crates and render/export backends; recorded benchmarks. |
 | `docs/ACCEPTANCE.md` | Accepting work; you need AC, check commands or published limits. |
 | `docs/REJECTED-APPROACHES.md` | Before adding a dependency, engine, renderer or storage design. |

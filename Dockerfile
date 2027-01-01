@@ -54,8 +54,9 @@ COPY renderer/fonts renderer/fonts
 # pipeline fingerprint (crates/server/src/fingerprint.rs) look for
 # <workspace>/target/debug/layout-step, and it is the build the native acceptance runs verified.
 # The server itself is a release build.
+# A git cache of its own: the wasm stages run beside this one, and cargo's lock lies outside of the mount.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
-    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=cargo-git-rust,target=/usr/local/cargo/git \
     --mount=type=cache,target=/src/target \
     case "$FAGENT_RENDER_BACKEND" in chromium|vello) ;; \
       *) echo "FAGENT_RENDER_BACKEND must be chromium or vello" >&2; exit 1 ;; esac \

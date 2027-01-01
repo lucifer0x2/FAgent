@@ -2,7 +2,7 @@
 //! [`crate::direct::Plan`] allows it.
 use super::Encoder;
 use crate::cull::Shape;
-use crate::direct::{self, Plan};
+use crate::direct::{self, Computed, Plan};
 use crate::missing::is_missing;
 use crate::paint::Images;
 use crate::painter::Painter;
@@ -129,7 +129,7 @@ impl Encoder<'_> {
         }
         let mut how = self.shadows(i);
         let area = || shadow::extent(n);
-        let layered = self.has_filter(i) || outer.nth(1).is_some() && self.is_open(area);
+        let layered = self.has_filter(i, c, false) || outer.nth(1).is_some() && self.is_open(area);
         // A single clip without round corners cuts them by ending the area they are drawn in.
         if let ([clip], false) = (self.cut.as_slice(), layered) {
             how.within = clip.shape.as_rect();
@@ -214,7 +214,7 @@ impl Encoder<'_> {
             || apart
             // An outline and what it is around are two parts.
             || n.text_stroke.is_some()
-            || inset && self.has_filter(i)
+            || inset && self.has_filter(i, c, true)
             || n.kind == "image" && !self.is_direct(i)
             || c.fills().any(|fill| fill.has_layers())
             || vector.is_some_and(Vector::has_layers)
@@ -349,10 +349,13 @@ impl Encoder<'_> {
         self.plan(i).is_some()
     }
 
-    /// Whether the shadows of node `i` bring layers: without a plan they may, with one if it leaves them to the
-    /// filter.
-    pub(super) fn has_filter(&self, i: usize) -> bool {
-        self.plan(i).is_none_or(|plan| !plan.computes_shadows(i))
+    /// Whether the outer or the `inset` shadows of node `i` bring layers: without a plan they may, with one if
+    /// it leaves any of them to the filter.
+    pub(super) fn has_filter(&self, i: usize, c: Cached<'_>, inset: bool) -> bool {
+        let shadow::How {
+            computed, widest, ..
+        } = self.shadows(i);
+        computed.needs_filter(&self.nodes[i], c.shadows, inset, widest)
     }
 
     pub(super) fn shadows(&self, i: usize) -> shadow::How {
@@ -360,7 +363,7 @@ impl Encoder<'_> {
         shadow::How {
             shadows: self.options.shadows,
             direct: plan.is_some(),
-            computed: plan.is_some_and(|plan| plan.computes_shadows(i)),
+            computed: plan.map_or(Computed::None, |plan| plan.computed(i)),
             widest: (
                 self.options.widest_blur,
                 direct::band_scale(self.device_scale),
