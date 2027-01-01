@@ -212,7 +212,7 @@ fn open(dir: &Path) {
     let watch = Watch {
         frame: Box::new({
             let seen = seen.clone();
-            move |core| {
+            move |core, _| {
                 let Some(tab) = core.tabs.first() else {
                     return;
                 };

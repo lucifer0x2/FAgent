@@ -8,6 +8,9 @@
 //! With `free` the window is drawn without the screen's clock, as before there was one. The window
 //! has to stay in sight; it takes about 20 seconds.
 #[cfg(target_os = "macos")]
+#[path = "support/hand.rs"]
+mod hand;
+#[cfg(target_os = "macos")]
 #[path = "support/quit.rs"]
 mod quit;
 #[cfg(target_os = "macos")]
@@ -28,7 +31,11 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::{quit::Script, screen, support};
+    use super::{
+        hand::{window_number, Hand},
+        quit::Script,
+        screen, support,
+    };
     use fagent_desktop::{
         app::{self, Launch, UserEvent, Watch},
         backend::{Backend, Notify},
@@ -40,9 +47,7 @@ mod mac {
         settings::Settings,
     };
     use fagent_storage::Store;
-    use objc2::{msg_send, rc::Retained, runtime::AnyObject, ClassType, MainThreadMarker};
-    use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
-    use objc2_foundation::NSPoint;
+    use objc2_app_kit::NSEventType;
     use objc2_quartz_core::CACurrentMediaTime;
     use std::{
         sync::{Arc, Mutex},
@@ -52,6 +57,8 @@ mod mac {
 
     /// One refresh of a 60 Hz screen, for the steps after a rest.
     const TICK: f64 = 1.0 / 60.0;
+    /// The height of all events.
+    const Y: f64 = 430.0;
 
     /// The window's number, once the board is loaded.
     static WINDOW: Mutex<Option<isize>> = Mutex::new(None);
@@ -64,42 +71,18 @@ mod mac {
         thread::sleep(Duration::from_secs_f64(seconds.max(0.0)));
     }
 
-    /// The window's own events, `x` points from its left edge.
-    struct Hand {
-        window: isize,
-    }
-
     impl Hand {
-        fn send(&self, kind: NSEventType, x: f64) {
-            let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-                kind,
-                NSPoint::new(x, 430.0),
-                NSEventModifierFlags::empty(),
-                now(),
-                self.window,
-                None,
-                0,
-                1,
-                1.0,
-            )
-            .unwrap();
-            // SAFETY: AppKit takes events for its queue from every thread.
-            unsafe {
-                let app: Retained<AnyObject> = msg_send![NSApplication::class(), sharedApplication];
-                let () = msg_send![&*app, postEvent: &*event, atStart: false];
-            }
-        }
-
         /// Presses, rests, and moves from `from` by `steps` of `step` points, `every` seconds,
         /// the first `after` seconds after a refresh. Returns when it was where, and what was
         /// shown until it had rested again.
         fn drag(&self, from: f64, steps: usize, step: f64, every: f64, after: f64) -> Drag {
-            self.send(NSEventType::MouseMoved, from);
-            self.send(NSEventType::LeftMouseDown, from);
+            self.send(NSEventType::MouseMoved, from, Y);
+            self.send(NSEventType::LeftMouseDown, from, Y);
             // egui takes a press for a drag once it has moved some points.
             self.send(
                 NSEventType::LeftMouseDragged,
                 from + 10.0_f64.copysign(step),
+                Y,
             );
             // Longer than the clock takes to stop.
             rest(0.7);
@@ -111,12 +94,12 @@ mod mac {
             let mut sent = Vec::new();
             for index in 1..=steps {
                 let x = from + index as f64 * step;
-                self.send(NSEventType::LeftMouseDragged, x);
+                self.send(NSEventType::LeftMouseDragged, x, Y);
                 sent.push((now(), x));
                 rest(start + index as f64 * every - now());
             }
             rest(0.25);
-            self.send(NSEventType::LeftMouseUp, sent.last().unwrap().1);
+            self.send(NSEventType::LeftMouseUp, sent.last().unwrap().1, Y);
             Drag {
                 sent,
                 shown: screen::take(),
@@ -238,19 +221,6 @@ mod mac {
         println!("still refreshes in the first 12: {still:.1}");
     }
 
-    /// The window to send events to, once the board is there.
-    fn window_number(core: &Core) -> Option<isize> {
-        let tab = core.tabs.first()?;
-        if tab.board().frames.is_empty() || tab.remaining() > 0 {
-            return None;
-        }
-        let windows = NSApplication::sharedApplication(MainThreadMarker::new()?).windows();
-        let window = windows
-            .iter()
-            .find(|window| window.frame().size.width > 900.0)?;
-        Some(window.windowNumber())
-    }
-
     pub fn main() {
         let free = std::env::args().any(|word| word == "free");
         let dir = tempfile::tempdir().unwrap();
@@ -295,7 +265,7 @@ mod mac {
             script();
         });
         let watch = Watch {
-            frame: Box::new(|core| {
+            frame: Box::new(|core, _| {
                 screen::note(core.tabs.first().map_or(0.0, |tab| tab.camera.x));
                 let mut window = WINDOW.lock().unwrap();
                 if window.is_none() {

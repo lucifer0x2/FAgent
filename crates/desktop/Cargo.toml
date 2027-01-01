@@ -58,9 +58,12 @@ winit = "=0.30.13"
 # The system's UI font, mapped instead of read.
 memmap2 = "=0.9.12"
 objc2 = "=0.6.5"
-objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSImage", "NSResponder", "NSRunningApplication", "NSView", "NSWindow", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-app-kit = { version = "=0.3.2", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSEvent", "NSImage", "NSResponder", "NSRunningApplication", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation", "objc2-quartz-core"] }
+# How the system shows the window (src/platform/front.rs); both are built in through objc2-app-kit.
+objc2-core-foundation = { version = "=0.3.2", default-features = false, features = ["std", "CFArray", "CFCGTypes", "CFDictionary", "CFString"] }
+objc2-core-graphics = { version = "=0.3.2", default-features = false, features = ["std", "CGGeometry", "CGWindow"] }
 # The screen's clock (src/platform/clock.rs); both are built in through wgpu and winit.
-objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSData", "NSObjCRuntime", "NSRunLoop", "NSString"] }
+objc2-foundation = { version = "=0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSGeometry", "NSObjCRuntime", "NSRunLoop", "NSString"] }
 objc2-quartz-core = { version = "=0.3.2", default-features = false, features = ["std", "CADisplayLink"] }
 
 [dev-dependencies]

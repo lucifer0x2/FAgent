@@ -199,6 +199,9 @@ title bar.
   There is none on the selected node itself, over a card or a frame's name, with the hand tool, while
   a menu is open, and while the board moves: it comes back a tenth of a second after the board has come to
   rest, so that it does not flicker between two steps of a trackpad.
+- **The pointer counts only where the window is in front** (`src/pointer.rs`). Under Mission Control,
+  App Exposé, or a window of another app the app has no pointer: no hover, distance or tooltip, and the
+  plain cursor. The next move over the window brings it back. A drag that began in the window goes on.
 - **Distances between two nodes** (`src/ui/canvas/between.rs`): with a node selected and the pointer on
   another one of the same root frame, red lines have the distances between their boxes. When one is in
   the other, or they overlap, these are the distances between equal edges; when they are apart, the
@@ -290,6 +293,14 @@ bar and one for the menu bar or tray. The two small ones are drawn from their pa
 is shown, with straight edges on whole pixels (`src/mark.rs`); files and sizes:
 [`assets/app-icon`](../crates/desktop/assets/app-icon/README.md).
 
+While the window is hidden the app has no tile in the Dock (macOS), and it gets a new one when the
+window is shown. The Dock keeps the old tile for about 550 ms, and a picture that comes meanwhile
+goes away with it: a program without a bundle then showed the system's "exec" icon until it was
+hidden again. So the app gives its picture again 600 ms after the window was hidden, and 100 ms,
+700 ms and 3 s after it was shown (`src/app/dock.rs`). If the window is opened again within that half
+second, the Dock shows two tiles until the old one is gone, the new one with the "exec" icon; that is
+the Dock's doing. `dock_check` reads in the Dock's log what became of the tile.
+
 ## Files and passwords
 
 | Where | What |
@@ -376,6 +387,17 @@ some of their room, and shown as they are until then. Images that the
   whose nodes reach the pointer are searched. The rule of a stack is resolved once for each revision,
   when the pointer is first on it (`tab/stack.rs`). A pointer that rests asks for no frame, and
   none of this draws the board's texture again.
+- **Whether the window is in front** (`platform/front.rs`): macOS tells nobody that Mission Control is open, and may
+  go on sending the pointer's moves, placed on the picture it shows of the window. AppKit's answer for
+  the window at a point is no help there: it passes the Dock's own windows and names ours. So the window
+  also has to be shown in its own place and size, which `CGWindowListCopyWindowInfo` tells without a permission: Mission
+  Control scales every window, App Exposé even a single one, by some 4%.
+- **That question is asked seldom** (`pointer.rs`), because the thread that draws waits for the window server: 1 to 2 ms
+  as a rule, 5 to 6 at worst. An answer holds for 100 ms, and for all of a scroll or pinch with its momentum, and is
+  asked for once more when it runs out. A hand that moves asks 10 times a second, a scroll or pinch at
+  its start and after its end, a drag only when it is over. The first question of all takes longer, so it is asked while the
+  window opens. A window on its way to its place is asked about for a second after the last move.
+  With a question for every event, as at first, it was 120 a second, which took 7 to 16% of the thread's time.
 - `render/sheet`, `render/board`: the board's texture is a little larger than the canvas and its
   edges meet. While the zoom stays, the window moves over it by whole device pixels, and new strips
   of at least 64 px are encoded into the part that left the view. A new zoom, size, tab, level of
@@ -595,10 +617,12 @@ SEEDS=0..20000 cargo test --release -p fagent-desktop --lib hunt_tests -- --noca
 cargo run --release -p fagent-desktop --features fault-injection --example panic_check             # real window: a panic in three places, and a kill while opening
 cargo run --release -p fagent-desktop --example open_check                          # macOS: time and memory to open a project; more sizes in the file
 cargo run --release -p fagent-desktop --example delay_check                         # macOS: how far a drag follows the pointer behind
+cargo run --release -p fagent-desktop --example overview_check                      # macOS: no pointer while Mission Control is open; opens it twice
 cargo test --release -p vello_gpu                                   # the fork, with and without threads
 FAGENT_REQUIRE_GPU=1 cargo test --release -p fagent-desktop --lib render::           # fails instead of skipping without a GPU
 cargo test --release -p fagent-desktop --lib tab:: -- --ignored --nocapture        # time of a hit test on 7,000 nodes, and of the rule of the largest stack
 cargo run -p fagent-desktop --example title_bar_check                               # macOS: presses in the tab bar reach the app
+cargo run --release -p fagent-desktop --example dock_check                          # macOS: the icon in the Dock after hiding and showing; takes the focus for about a minute
 ```
 
 Results on macOS (Apple M5, Metal, 2026-12-24): all pass. The release app is 52 MB, uses about

@@ -337,3 +337,24 @@ fn a_pinch_goes_to_what_is_under_the_pointer_whatever_the_momentum_does() {
     assert_eq!(lists.zoom, [1.0, 1.5]);
     assert_eq!(lists.painted, [60.0, 0.0, 0.0]);
 }
+
+#[test]
+fn a_gesture_that_began_before_the_pointer_was_known_goes_to_the_first_list_it_meets() {
+    let mut lists = Lists::new();
+    lists.frame(vec![Event::PointerGone]);
+    // The window was not in front yet: its first steps come without their position.
+    let [_, start] = step(LEFT, Start, Fingers, 5.0);
+    let [_, early] = step(LEFT, Move, Fingers, 5.0);
+    lists.frame(vec![start]);
+    lists.frame(vec![early]);
+    assert_eq!(lists.painted, [0.0; 3]);
+    for _ in 0..3 {
+        lists.frame(step(LEFT, Move, Fingers, 20.0).to_vec());
+    }
+    lists.frame(step(LEFT, End, Fingers, 0.0).to_vec());
+    lists.frame(step(LEFT, Start, Momentum, 10.0).to_vec());
+    assert_eq!(lists.painted, [70.0, 0.0, 0.0]);
+    // From then on it belongs there.
+    lists.frame(step(RIGHT, Move, Momentum, 9.0).to_vec());
+    assert_eq!(lists.painted, [70.0, 0.0, 0.0]);
+}
