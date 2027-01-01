@@ -55,11 +55,11 @@ pub use lines::Lines;
 pub use lod::StandIn;
 pub use made::{shelf_id, Bin, Keep, Making, Shelf};
 #[cfg(feature = "cpu")]
-pub use made::{shrunk, small_copy, CpuShelf, Room};
+pub use made::{shrunk, small_copy, CpuShelf, Room, Wanted};
 pub use outlines::{Outline, Outlines};
 pub use painter::{Glyph, GlyphRun, Painter};
 #[cfg(feature = "cpu")]
-pub use resources::pixmap_source;
+pub use resources::{pixmap_source, Sources};
 pub use resources::{Image, Resources};
 pub use shadow::Shadows;
 pub use vello_common;
@@ -76,6 +76,8 @@ mod direct_tests;
 #[cfg(all(test, feature = "export"))]
 mod export_tests;
 #[cfg(all(test, feature = "cpu"))]
+mod filled_tests;
+#[cfg(all(test, feature = "cpu"))]
 mod gentle_curve_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod groups_tests;
@@ -89,6 +91,8 @@ mod made_tests;
 mod mask_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod nesting_tests;
+#[cfg(all(test, feature = "cpu"))]
+mod ordered_tests;
 #[cfg(all(test, feature = "cpu"))]
 mod prepared_tests;
 #[cfg(test)]

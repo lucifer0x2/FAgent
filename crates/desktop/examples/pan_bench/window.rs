@@ -166,7 +166,8 @@ impl ApplicationHandler for Live<'_> {
         config.format = config.format.remove_srgb_suffix();
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let bench = Bench::open(self.dir, &self.args.operations(), gpu, config.format);
+        let mut bench = Bench::open(self.dir, &self.args.page(), gpu, config.format);
+        bench.aim = self.args.aim;
         println!("load average {}", load_average());
         println!("ms, p50 p95 max  | between frames   | > 25   | > 42   | CPU per frame");
         let pace = Pace::new(&window, true);

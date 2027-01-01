@@ -1,5 +1,5 @@
 //! The app without its window: state, shell and renderer, one redraw at a time.
-use super::{project, POINTS, SCALE, SIZE, TICK};
+use super::{passes, project, Page, POINTS, SCALE, SIZE, TICK};
 use fagent_desktop::{
     backend::{Backend, Message, Notify},
     core::Core,
@@ -8,7 +8,7 @@ use fagent_desktop::{
     service::Service,
     session::{SavedTab, Session},
     settings::Settings,
-    ui,
+    ui::{self, TITLE_BAR},
 };
 use fagent_storage::Store;
 use std::{
@@ -25,6 +25,11 @@ pub struct Cost {
     pub board: f64,
     pub paint: f64,
     pub gpu: f64,
+    /// Of the board, and its render passes where they are counted.
+    pub layers: usize,
+    pub passes: Option<usize>,
+    /// Pictures made for effects.
+    pub pictures: usize,
 }
 
 pub struct Bench {
@@ -36,33 +41,48 @@ pub struct Bench {
     time: f64,
     /// The last frame had no time for all pictures that effects need.
     unfinished: bool,
+    /// The frame looked at from near, by its place on the page; none is the middle of the page.
+    pub aim: Option<usize>,
 }
+
+/// From this zoom on it is [`Bench::aim`] that is looked at.
+const NEAR: f64 = 0.45;
 
 fn ms(since: Instant) -> f64 {
     since.elapsed().as_secs_f64() * 1e3
 }
 
 impl Bench {
-    pub fn open(
-        dir: &Path,
-        frames: &[serde_json::Value],
-        gpu: Gpu,
-        format: wgpu::TextureFormat,
-    ) -> Self {
+    /// Everything it writes is in `dir`.
+    pub fn open(dir: &Path, page: &Page, gpu: Gpu, format: wgpu::TextureFormat) -> Self {
         let (config, root) = (dir.join("config"), dir.join("data"));
-        let project = project::seed(&Store::open(&root).unwrap().into(), frames);
-        let roots = frames.iter().filter(|op| op["parentId"] == "home").count();
-        println!("{roots} frames, {} nodes, {}", frames.len(), gpu.describe());
+        let (settings, project, page) = match page {
+            Page::Made(frames) => {
+                let project = project::seed(&Store::open(&root).unwrap().into(), frames);
+                let roots = frames.iter().filter(|op| op["parentId"] == "home").count();
+                println!("{roots} frames, {} nodes, {}", frames.len(), gpu.describe());
+                (Settings::default(), project, "home".into())
+            }
+            Page::Saved {
+                config,
+                project,
+                page,
+            } => {
+                println!("a saved page, {}", gpu.describe());
+                let settings = Settings::load(config).unwrap();
+                (settings, project.clone(), page.clone())
+            }
+        };
         let settings = Settings {
             data_root: Some(root),
-            ..Settings::default()
+            ..settings
         };
         let session = Session {
             connection: Session::connection(&settings),
             tabs: vec![SavedTab {
                 project: project.clone(),
                 name: "Large".into(),
-                page: "home".into(),
+                page,
                 camera: None,
                 selection: Some("screen-1".into()),
             }],
@@ -80,14 +100,18 @@ impl Bench {
         let backend = Backend::spawn(service, secrets, config.clone(), notify).unwrap();
         let context = egui::Context::default();
         ui::install(&context);
+        let mut painter = Painter::new(&gpu, format);
+        // There is another frame soon enough.
+        painter.wake_with(Arc::new(|| {}));
         Self {
             core: Core::new(backend, config, settings),
             messages,
             context,
-            painter: Painter::new(&gpu, format),
+            painter,
             gpu,
             time: 0.0,
             unfinished: false,
+            aim: None,
         }
     }
 
@@ -121,6 +145,7 @@ impl Bench {
             ui: ms(start),
             ..Cost::default()
         };
+        let (draws, passes) = (self.painter.draws(), passes::count());
         let start = Instant::now();
         if let Some(canvas) = canvas {
             let scale = f64::from(SCALE);
@@ -129,6 +154,10 @@ impl Bench {
                 (self.core).draw_board(&self.gpu, &mut self.painter, canvas, scale, screen);
         }
         cost.board = ms(start);
+        let now = self.painter.draws();
+        cost.layers = now.layers - draws.layers;
+        cost.pictures = now.pictures - draws.pictures;
+        cost.passes = passes::count().zip(passes).map(|(now, then)| now - then);
         let start = Instant::now();
         let jobs = self.context.tessellate(output.shapes, SCALE);
         self.painter.textures(&self.gpu, &output.textures_delta);
@@ -155,11 +184,20 @@ impl Bench {
     pub fn start(&mut self, zoom: &str, target: &wgpu::TextureView) {
         self.look(zoom);
         for events in [vec![], touch(), fingers(egui::Vec2::ZERO)] {
-            self.frame(events, || Some(target.clone()));
+            self.settle(events, target);
+        }
+    }
+
+    /// Draws until no picture is left to be made.
+    pub fn settle(&mut self, events: Vec<egui::Event>, target: &wgpu::TextureView) {
+        self.frame(events, || Some(target.clone()));
+        self.wait();
+        loop {
+            let is_making = self.painter.is_making();
+            self.frame(vec![], || Some(target.clone()));
             self.wait();
-            while self.unfinished {
-                self.frame(vec![], || Some(target.clone()));
-                self.wait();
+            if !is_making && !self.unfinished && !self.painter.is_making() {
+                return;
             }
         }
     }
@@ -186,8 +224,9 @@ impl Bench {
             .is_some_and(|tab| tab.document().is_some() && tab.remaining() == 0 && !tab.is_moving())
     }
 
-    /// Puts the middle of the page in the middle of the window at `zoom`.
+    /// Puts the middle of the page in the middle of the window at `zoom`, or from near that of [`Bench::aim`].
     pub fn look(&mut self, zoom: &str) {
+        let aim = self.aimed();
         let tab = &mut self.core.tabs[0];
         let [x, y, width, height] = tab.board().extent();
         let (w, h) = (f64::from(POINTS[0]), f64::from(POINTS[1]) - 94.0);
@@ -197,9 +236,60 @@ impl Bench {
         } else {
             zoom.parse().unwrap()
         };
+        let middle = (x + width / 2.0, y + height / 2.0);
+        let (x, y) = aim.filter(|_| zoom > NEAR).unwrap_or(middle);
         tab.camera.zoom = zoom;
-        tab.camera.x = w / 2.0 - (x + width / 2.0) * zoom;
-        tab.camera.y = h / 2.0 - (y + height / 2.0) * zoom;
+        tab.camera.x = w / 2.0 - x * zoom;
+        tab.camera.y = h / 2.0 - y * zoom;
+    }
+
+    /// The middle of [`Bench::aim`], in px of the board.
+    fn aimed(&self) -> Option<(f64, f64)> {
+        let at = &self.core.tabs[0].model.placed().nth(self.aim?)?.placement;
+        Some((at.x + at.width / 2.0, at.y + at.height / 2.0))
+    }
+
+    /// The pointer over the middle of [`Bench::aim`], where the camera has that now.
+    pub fn over_aim(&self) -> egui::Event {
+        let Some((x, y)) = self.aimed() else {
+            return pointer();
+        };
+        let camera = &self.core.tabs[0].camera;
+        let [x, y] = [camera.x + x * camera.zoom, camera.y + y * camera.zoom];
+        // Under the tabs.
+        egui::Event::PointerMoved(egui::pos2(x as f32, (y + TITLE_BAR) as f32))
+    }
+
+    /// The pixels of `window`.
+    pub fn rows(&self, window: &wgpu::Texture) -> Vec<u8> {
+        let row = SIZE[0] * 4;
+        let buffer = self.gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pixels"),
+            size: u64::from(row) * u64::from(SIZE[1]),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = (self.gpu.device).create_command_encoder(&Default::default());
+        let into = wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(row),
+                rows_per_image: None,
+            },
+        };
+        encoder.copy_texture_to_buffer(window.as_image_copy(), into, window.size());
+        self.gpu.queue.submit([encoder.finish()]);
+        let mapped = |result: Result<_, _>| result.unwrap();
+        buffer.slice(..).map_async(wgpu::MapMode::Read, mapped);
+        self.wait();
+        let rows = buffer.slice(..).get_mapped_range().unwrap().to_vec();
+        rows
+    }
+
+    /// Forgets every picture that was made for effects.
+    pub fn drop_pictures(&self) {
+        self.core.tabs[0].drop_pictures();
     }
 }
 
@@ -238,6 +328,8 @@ pub struct Hand {
 }
 
 impl Hand {
+    /// For all of them.
+    pub const SECONDS: f64 = (Self::FLICKS.len() * Self::FLICK) as f64 * TICK;
     const PULL: usize = 10;
     const FLICK: usize = 55;
     /// Direction and peak speed (points per frame).

@@ -413,18 +413,31 @@ struct Look<'a> {
 }
 
 impl Look<'_> {
-    /// The part of the view `at`, a rect of whole cells of 4 px.
+    /// The part of the view `at`, a rect of whole cells of 4 px, with a plan, or with every layer and the
+    /// shadows that a plan has.
     fn draw(
         &self,
         direct: bool,
         at: [u16; 4],
         resources: &mut Resources,
     ) -> (EncodeStats, Vec<u8>) {
-        let [x, y, w, h] = at;
+        let options = EncodeOptions {
+            direct,
+            direct_shadows: true,
+            ..self.options
+        };
+        self.draw_with(options, at, resources)
+    }
+
+    fn draw_with(
+        &self,
+        options: EncodeOptions,
+        [x, y, w, h]: [u16; 4],
+        resources: &mut Resources,
+    ) -> (EncodeStats, Vec<u8>) {
         let options = EncodeOptions {
             viewport: Some(Rect::new(0.0, 0.0, w.into(), h.into())),
-            direct,
-            ..self.options
+            ..options
         };
         let camera = Affine::translate((-f64::from(x), -f64::from(y))) * self.camera;
         let mut context = RenderContext::new(w, h);
@@ -1161,6 +1174,7 @@ fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64), gentle: bool) {
     let show = std::env::var_os("SHOW").is_some();
     let (mut far, mut worst, mut strips, mut coarse) = (0, 0, 0, 0);
     let (mut before, mut after) = (0, 0);
+    let mut lines = (0, 0);
     for &seed in seeds {
         let number = match seed >= ICONS {
             true => seed - (ICONS - WIDE),
@@ -1188,7 +1202,7 @@ fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64), gentle: bool) {
         )];
         all.extend(nodes);
         let scene = scene(all, 400.0, 300.0);
-        let prepared = Prepared::new(&scene);
+        let prepared = Prepared::for_board(&scene);
         // Every third one is seen before there was time for its pictures.
         if seed % 3 != 0 {
             prepared.make(
@@ -1220,8 +1234,13 @@ fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64), gentle: bool) {
         };
         look.check_nesting(&mut resources);
         let whole = [0, 0, SIZE.0, SIZE.1];
-        let (layered, exact) = look.draw(false, whole, &mut resources);
+        let (_, exact) = look.draw(false, whole, &mut resources);
         let (direct, now) = look.draw(true, whole, &mut resources);
+        // With the filter for every shadow, thin ones are other lines.
+        let (layered, filtered) = look.draw_with(look.options, whole, &mut resources);
+        for far in apart(&filtered, &now) {
+            lines = (lines.0.max(far), lines.1 + usize::from(far > 8));
+        }
         before += layered.layers;
         after += direct.layers;
         let most = apart(&exact, &now).max().unwrap();
@@ -1256,10 +1275,15 @@ fn look_the_same(seeds: &[u64], change: fn(&mut [Value], u64), gentle: bool) {
     }
     println!(
         "{} designs: {worst} of 255 at most, {far} pixels over 8, strips {strips} further than \
-         layered ones ({coarse}); layers {before} -> {after}",
-        seeds.len()
+         layered ones ({coarse}); layers {before} -> {after}; thin shadows {} of 255, {} pixels over 8",
+        seeds.len(),
+        lines.0,
+        lines.1
     );
     assert_close(far, worst);
+    // What the rule for them allows, in few places.
+    let pixels = seeds.len() * usize::from(SIZE.0) * usize::from(SIZE.1);
+    assert!(lines.0 <= 50 && lines.1 * 10_000 < pixels, "{lines:?}");
     // The filter is off at the ends of a strip, and the whole is off by its rounding.
     assert!(strips <= 2, "{strips}");
     assert!(!gentle || coarse + strips <= 10, "{coarse} + {strips}");

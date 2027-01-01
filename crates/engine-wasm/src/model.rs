@@ -21,6 +21,7 @@ const THEME: &str = "default";
 
 #[derive(Default)]
 pub struct Model {
+    for_board: bool,
     scenes: SceneEngine,
     accepted: Option<Accepted>,
     /// Verified bytes by font id, bound to a paint face once a scene names its manifest.
@@ -35,6 +36,9 @@ pub struct Model {
     layout: Vec<Placement>,
     /// For the pictures of all frames in view ([`crate::make_pictures`]).
     pub(crate) room: Room,
+    /// How often they were taken ([`crate::take_pictures`]).
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) turn: u64,
     /// For copies of images ([`Model::longest_side`]).
     copies: Room,
     /// Width and height of images, and the longest side that they were given.
@@ -60,6 +64,14 @@ fn is_copy(ways: &HashMap<&str, BTreeSet<&str>>, id: &str) -> bool {
 impl Model {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// One whose frames are only drawn on a board ([`fagent_paint_vello::Prepared::for_board`]).
+    pub fn for_board() -> Self {
+        Self {
+            for_board: true,
+            ..Self::default()
+        }
     }
 
     /// Parses `json` unless this project revision is already loaded. Another project
@@ -178,7 +190,9 @@ impl Model {
         for manifest in &scene.fonts {
             self.bind_paint_font(manifest)?;
         }
-        let frame = Frame::new(scene, diagnostics, digest.to_owned(), [width, height]);
+        let request = [width, height];
+        let digest = digest.to_owned();
+        let frame = Frame::new(self.for_board, scene, diagnostics, digest, request);
         let summary = frame.summary.clone();
         self.staged.insert(frame_id.to_owned(), frame);
         Ok(summary)
@@ -252,6 +266,7 @@ impl Model {
             self.bind_paint_font(manifest)?;
         }
         let mut frame = Frame::new(
+            self.for_board,
             record.scene,
             record.diagnostics,
             record.digest,
@@ -280,7 +295,7 @@ impl Model {
             scene.provenance.viewport.width,
             scene.provenance.viewport.height,
         ];
-        let frame = Frame::new(scene, diagnostics, String::new(), request);
+        let frame = Frame::new(self.for_board, scene, diagnostics, String::new(), request);
         let summary = frame.summary.clone();
         self.staged.insert(summary.frame_id.clone(), frame);
         Ok(summary)

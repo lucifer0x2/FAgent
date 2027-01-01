@@ -226,7 +226,7 @@ fn backdrop<P: Painter>(p: &mut P, frame: &Frame, view: &View) {
 }
 
 /// Whether `frame` may draw something in `view`.
-fn is_shown(frame: &Frame, view: &View, paint: &Resources) -> bool {
+pub(crate) fn is_shown(frame: &Frame, view: &View, paint: &Resources) -> bool {
     let place = &frame.placement;
     let reach = match view.backdrop {
         Backdrop::Card => CARD_SHADOWS
@@ -252,7 +252,7 @@ fn is_shown(frame: &Frame, view: &View, paint: &Resources) -> bool {
 }
 
 /// From the pixels of `frame` to those of `view`.
-fn at(frame: &Frame, view: &View) -> Affine {
+pub(crate) fn at(frame: &Frame, view: &View) -> Affine {
     view.camera() * Affine::translate((frame.placement.x, frame.placement.y))
 }
 
@@ -565,7 +565,7 @@ mod tests {
         make_pictures(&mut model, &view, &mut CpuShelf, &mut || true);
         let bytes = |model: &Model| model.frame("a").unwrap().prepared.picture_bytes();
         let before = bytes(&model);
-        let mut scene = model.frame("a").unwrap().scene.clone();
+        let mut scene = (*model.frame("a").unwrap().scene).clone();
         scene.nodes[0].fill = "#e8a15e".into();
         let mut next = scene_of("a", json!(scene.nodes));
         next["provenance"]["revision"] = json!(2);

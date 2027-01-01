@@ -25,11 +25,11 @@ use crate::paint::key;
 use crate::prepared::Prepared;
 use crate::turns::inward;
 use fagent_layout::{
-    backdrops_beyond_limit, Effect, Glass, MadePaint, Paint, PatternOffset, SceneNode,
+    backdrops_beyond_limit, BlendMode, Effect, Glass, MadePaint, Paint, PatternOffset, SceneNode,
     MAX_DITHER_COLORS,
 };
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 #[cfg(feature = "cpu")]
 use std::sync::OnceLock;
 use vello_common::kurbo::{Affine, Rect};
@@ -214,6 +214,25 @@ impl Recipe {
         )
     }
 
+    /// Whether a fill may blend with what is behind the node in the picture of that, which hides all of it. A glass that
+    /// is not frosted has nothing in it where it does not bend the light, nor has a blur that grows from nothing.
+    /// The pictures of blurs have few pixels, and what lies between two of them blends in some modes unlike either.
+    fn takes(&self, mode: BlendMode) -> bool {
+        let is_even = !matches!(mode, BlendMode::ColorDodge | BlendMode::Saturation);
+        match self {
+            Self::BackdropBlur(_) => is_even,
+            Self::GrowingBackdropBlur(growing) => growing.finest() > 0.0 && is_even,
+            Self::Glass(glass) => glass.radius > 0.0,
+            _ => false,
+        }
+    }
+
+    /// Whether its picture may be as coarse as it is looked at. The others have their pixels at every zoom: they are
+    /// few, or another number of them would look different.
+    fn may_be_coarse(&self) -> bool {
+        matches!(self, Self::GrowingBackdropBlur(_) | Self::Glass(_))
+    }
+
     /// Whether it is for a paint, which any number of nodes may have.
     pub fn is_paint(&self) -> bool {
         matches!(self, Self::Tile(_) | Self::Drawn(_))
@@ -267,7 +286,12 @@ pub(crate) struct Item {
     pub within: Vec<usize>,
     /// Another picture shows it.
     pub shown_in_another: bool,
-    /// The fills of the node are in it, over what is behind them. Two parts that end together at
+    /// It is as fine as the view needs: [`Recipe::may_be_coarse`], and no picture shows it that is not made anew for
+    /// another zoom.
+    pub follows_zoom: bool,
+    /// One like that shows in it, or in what does.
+    pub shows_follower: bool,
+    /// The fills of the node are in it, over what is behind them or blended with that. Two parts that end together at
     /// the edge of a clip would need a layer for that, and a bar mostly ends where its frame does.
     pub filled: bool,
     /// The node that a pattern repeats, when it is for something in the picture of that.
@@ -336,8 +360,9 @@ impl Clone for Effects {
 }
 
 impl Effects {
-    /// For `nodes`, the list `prepared` (whose tree and extents are complete) was built from.
-    pub fn new(nodes: &[SceneNode], prepared: &Prepared) -> Self {
+    /// For `nodes`, the list `prepared` (whose tree and extents are complete) was built from, perhaps
+    /// `for_board` ([`Prepared::for_board`]).
+    pub fn new(nodes: &[SceneNode], prepared: &Prepared, for_board: bool) -> Self {
         let has_paint = nodes.iter().any(|n| made_paints(n).next().is_some());
         let has_effect = nodes.iter().any(|n| !n.effects.is_empty());
         if !has_paint && !has_effect && !prepared.masks.have_pictures() {
@@ -345,11 +370,20 @@ impl Effects {
         }
         let beyond = backdrops_beyond_limit(nodes).map(|n| n.id.as_str());
         let index = nodes.iter().enumerate().filter(|_| has_paint);
+        let index: HashMap<&str, usize> = index.map(|(i, n)| (n.id.as_str(), i)).collect();
+        let sources = nodes.iter().flat_map(made_paints).filter_map(|paint| {
+            let MadePaint::Pattern { node_id, .. } = paint else {
+                return None;
+            };
+            index.get(node_id.as_str()).copied()
+        });
         let mut walk = Walk {
             nodes,
             prepared,
+            for_board,
             beyond: beyond.collect(),
-            index: index.map(|(i, n)| (n.id.as_str(), i)).collect(),
+            sources: sources.collect(),
+            index,
             items: Vec::new(),
             paints: HashMap::new(),
             repeated: HashMap::new(),
@@ -363,7 +397,10 @@ impl Effects {
             walk.shown.clear();
             walk.node(root, Around::root(bounds, EVERYWHERE));
         }
-        let Walk { items, paints, .. } = walk;
+        let Walk {
+            mut items, paints, ..
+        } = walk;
+        find_followers(&mut items);
         let keys = items.iter().enumerate();
         let keys = keys.filter(|(_, item)| !item.recipe.is_paint());
         let (masks, others): (Vec<_>, Vec<_>) =
@@ -531,10 +568,13 @@ impl Around {
 struct Walk<'a> {
     nodes: &'a [SceneNode],
     prepared: &'a Prepared,
+    for_board: bool,
     /// Nodes that do not get their backdrop effect.
     beyond: Vec<&'a str>,
     /// By ID, where there are patterns.
     index: HashMap<&'a str, usize>,
+    /// The nodes that patterns repeat.
+    sources: HashSet<usize>,
     items: Vec<Item>,
     paints: HashMap<u64, usize>,
     /// The nodes that patterns repeat, with the pictures that show in each.
@@ -650,14 +690,30 @@ impl Walk<'_> {
         }
         let bounds = geometry::rect(&n.bounds);
         let shown = bounds.intersect(around.root).intersect(around.clip);
-        let all_solid = n
-            .fills()
-            .all(|(fill, mode)| matches!(fill, Paint::Solid(_)) && mode.is_normal());
-        let filled =
-            !is_text && all_solid && ends_within(&self.nodes[self.path[0]], around.seen(bounds));
+        let is_over_opaque = self.is_over_opaque(around);
+        let mut modes = n.fills().map(|(_, mode)| mode);
+        let meets_all = modes.all(|mode| mode.is_normal() || is_over_opaque && recipe.takes(mode));
+        let all_solid = n.fills().all(|(fill, _)| matches!(fill, Paint::Solid(_)));
+        let ends = ends_within(&self.nodes[self.path[0]], around.seen(bounds));
+        let filled = !is_text && all_solid && meets_all && ends;
         if self.push(i, recipe, shown, around) {
             self.items.last_mut().expect("just pushed").filled = filled;
         }
+    }
+
+    /// Whether the board shows nothing through what is behind the last node of the path: it is not in a group within
+    /// its root frame, which has an opaque fill. What blends with a picture of that meets all it would meet on the
+    /// board. What a pattern repeats meets less where that is painted, and a node paints its fills in the same way
+    /// everywhere ([`crate::blend`]).
+    fn is_over_opaque(&self, around: Around) -> bool {
+        let is_repeated = |i| self.sources.contains(i);
+        if !self.for_board || around.group > 0 || self.path.iter().any(is_repeated) {
+            return false;
+        }
+        let root = self.path[0];
+        let lookup = self.prepared.cached(root, &self.nodes[root]);
+        let mut fills = lookup.get().fills();
+        fills.any(|fill| fill.is_opaque())
     }
 
     /// `display` is in the space of `node`, which is what `around` is around.
@@ -677,6 +733,8 @@ impl Walk<'_> {
             group: around.group,
             within: Vec::new(),
             shown_in_another: false,
+            follows_zoom: false,
+            shows_follower: false,
             filled: false,
             tile: self.open.last().copied(),
             users: Vec::new(),
@@ -727,6 +785,8 @@ impl Walk<'_> {
             group: 0,
             within: Vec::new(),
             shown_in_another: false,
+            follows_zoom: false,
+            shows_follower: false,
             filled: false,
             tile: None,
             users: Vec::new(),
@@ -787,6 +847,23 @@ impl Walk<'_> {
         }
         self.repeated.insert(i, within.clone());
         Some(within)
+    }
+}
+
+/// Sets [`Item::follows_zoom`] and [`Item::shows_follower`].
+fn find_followers(items: &mut [Item]) {
+    let mut follows: Vec<bool> = items.iter().map(|i| i.recipe.may_be_coarse()).collect();
+    // Those that show others come after them.
+    for (k, item) in items.iter().enumerate().rev() {
+        if !follows[k] {
+            debug_assert!(item.within.iter().all(|&other| other < k));
+            item.within.iter().for_each(|&other| follows[other] = false);
+        }
+    }
+    for k in 0..items.len() {
+        let mut within = items[k].within.iter().map(|&other| &items[other]);
+        let shows = within.any(|other| other.follows_zoom || other.shows_follower);
+        (items[k].follows_zoom, items[k].shows_follower) = (follows[k], shows);
     }
 }
 

@@ -122,6 +122,71 @@ pub struct Resources {
     copies: BTreeMap<String, Stored>,
 }
 
+/// What another thread needs to make pictures ([`crate::Prepared::make_wanted`]): the fonts, and the pixels of the
+/// images that are in some. Both are shared with the [`Resources`] they are of.
+#[cfg(feature = "cpu")]
+pub struct Sources {
+    fonts: Vec<(String, fagent_text::Font, FontData)>,
+    copies: Vec<(String, Image)>,
+}
+
+#[cfg(feature = "cpu")]
+impl Resources {
+    pub fn sources(&self) -> Sources {
+        let fonts = self.fonts.iter();
+        let copies = self.copies.iter().map(|(id, stored)| {
+            let (width, height) = (stored.image.width, stored.image.height);
+            let source = stored.image.source.clone();
+            let image = Image {
+                source,
+                width,
+                height,
+            };
+            (id.clone(), image)
+        });
+        Sources {
+            fonts: fonts
+                .map(|(id, font)| (id.clone(), font.faces.plain().clone(), font.data.clone()))
+                .collect(),
+            copies: copies.collect(),
+        }
+    }
+
+    /// Has the fonts and images of `sources` and no others from now on. What it found out about those it had
+    /// already is kept.
+    pub fn adopt(&mut self, sources: &Sources) {
+        let mut fonts = std::mem::take(&mut self.fonts);
+        for (id, font, data) in &sources.fonts {
+            let known = fonts.remove(id);
+            let same = known.filter(|known| known.data.data.id() == data.data.id());
+            let font = same.unwrap_or_else(|| Font::new(font.clone(), data.clone()));
+            self.fonts.insert(id.clone(), font);
+        }
+        let mut copies = std::mem::take(&mut self.copies);
+        for (id, image) in &sources.copies {
+            let pixels = |image: &Image| match &image.source {
+                ImageSource::Pixmap(pixels) => Some(Arc::as_ptr(pixels)),
+                _ => None,
+            };
+            let size = |image: &Image| (image.width, image.height);
+            let known = copies.remove(id);
+            let same = known.filter(|known| {
+                (pixels(&known.image), size(&known.image)) == (pixels(image), size(image))
+            });
+            let copy = same.unwrap_or_else(|| {
+                let (width, height) = size(image);
+                let source = image.source.clone();
+                Stored::new(Image {
+                    source,
+                    width,
+                    height,
+                })
+            });
+            self.copies.insert(id.clone(), copy);
+        }
+    }
+}
+
 impl Resources {
     pub fn new() -> Self {
         Self::default()
@@ -138,15 +203,8 @@ impl Resources {
 
     /// Binds an already verified face (e.g. from `fagent-paint-core` preparation).
     pub fn insert_font(&mut self, id: impl Into<String>, font: fagent_text::Font) {
-        self.fonts.insert(
-            id.into(),
-            Font {
-                data: FontData::new(Blob::from(font.sfnt_bytes().to_vec()), 0),
-                faces: Faces::new(font),
-                shaped: Shaped::default(),
-                sizes: HashMap::new(),
-            },
-        );
+        let data = FontData::new(Blob::from(font.sfnt_bytes().to_vec()), 0);
+        self.fonts.insert(id.into(), Font::new(font, data));
     }
 
     /// A picture begins. Lines and glyphs that no picture had for long are forgotten here, and
@@ -253,6 +311,15 @@ impl Resources {
 }
 
 impl Font {
+    fn new(font: fagent_text::Font, data: FontData) -> Self {
+        Self {
+            data,
+            faces: Faces::new(font),
+            shaped: Shaped::default(),
+            sizes: HashMap::new(),
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn shaped_bytes(&self) -> usize {
         self.shaped.bytes()

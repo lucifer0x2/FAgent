@@ -408,13 +408,36 @@ some of their room, and shown as they are until then. Images that the
   at different camera positions do. The texture follows the device's size limit; what a larger
   canvas has beyond it stays empty. Images longer than that limit are averaged down before upload.
 - **Effects** and the paints `noise`, `pattern` and `mesh` are pictures made on the CPU, once, and kept as textures
-  ([ARCHITECTURE.md](ARCHITECTURE.md)). Before the board is drawn it makes those of the view and of the
-  68 px around it, for 4 ms per frame at most but one at least, and asks for the next frame while some
-  are left; the frame that makes the last one asks for none. The largest ones take longer than that and hold up one frame: 1 Mpx of
-  `glass` or of a blur that grows 25 to 30 ms, a texture up to 53. A new picture is drawn where it shows, in
-  patches; more than 8 of them, or half the board, is a whole draw. After a
-  commit the old ones are drawn until the new ones are made. The textures are freed with their
-  frame, tab or project. Frames out of view keep up to 64 MiB of them. An image that is on the
+  ([ARCHITECTURE.md](ARCHITECTURE.md)). A thread makes them (`render/pictures.rs`), as one takes 4 ms on average and up to 50,
+  and wakes the window when one is done. Every frame hands it what the view and the 68 px around it need, in place of what
+  the frame before asked for, takes what is done, 8 MiB per frame at most but one at least, and never waits: until a
+  picture is there the effect is left out, or a coarser one is drawn. What is made waits in its version of the frame on
+  the board, and goes with that after a commit, with a closed tab or a project that is loaded anew; a new GPU gets
+  what the old one had not taken yet. One that shows others is not made while one of those is missing (`made/ordered.rs`).
+  If making one panics, the effect is left out until the next commit. A new picture is drawn where it
+  shows, in patches; more than 8 of them, or half the board, is a whole draw. After a commit the old ones are drawn until the
+  new ones are made; that of a glass or a backdrop blur moves with its box and is stretched to that (`made/last.rs`). The
+  textures are freed with their frame, tab or project.
+- **Fills over a glass are in its picture**, also those that blend with what is behind it, as every fill of a liquid
+  glass does (`Prepared::for_board`): each would be a layer, a blend pass and a copy back, after all that lies before it in its
+  frame, and that frame would keep its layers. That needs a frosted glass or a backdrop blur over a root frame with an opaque
+  fill, outside of faded, masked and blending groups and of what a pattern repeats, and solid fills, over a plain blur not
+  by `color-dodge` or `saturation`: then the picture has all that they meet. Along
+  the outline one part covers a pixel where three did, which is up to 40 of 255 off. A glass that has neither its picture nor
+  one of the revision before, because it is new or its picture was dropped, is drawn without the fills that blend: it is clear for a
+  moment, and never a plate in their color. `render::glass_tests` counts the layers and, on Metal, the render passes of a
+  whole page: 5 to 15 passes up to 200 %.
+- **How fine those of glass are** follows the zoom, in steps of 2, from 1/64 to 2 pixels per px: 0.85 to 1.7 for each device px. So a page
+  with 165 of them has all in 27 MiB and 0.2 s when it is looked at as a whole, instead of 217 MiB and 0.6 s, and the
+  next step is ordered before the last one has to be stretched. Finer ones stay, so zooming out and back makes nothing. A
+  glass in a picture that has the same pixels at every zoom (a layer effect, a backdrop blur, a tile, a mask) has 2 pixels per px at
+  every zoom too, and one in another glass follows the zoom with that. When the view has all it
+  needs, the frames around it get theirs, those of glass coarse ones, the nearest first, for the moment they are panned to.
+- **Pictures take 256 MiB**, those of all tabs together, with those made ahead and those that wait to be shown. Only what is in
+  view may take more; if that wants more than 40 Mpx, the largest are coarser. Beyond 256 MiB tabs that are
+  not in front lose theirs, then the frames that were not in view for the longest, then those in view their finest sizes.
+  What is made ahead ends where the most that a frame's pictures can take would not fit any more, so none is
+  dropped for it, and a view at rest comes to rest (`engine-wasm/src/pictures.rs`). An image that is on the
   GPU already when an effect first needs its pixels is fetched again, and uploaded only once.
 - **Fewer layers.** A clip or a blurred shadow normally makes Vello draw into a texture of its own:
   that part is cleared, drawn, and copied into what is under it. The board asks the encoder for
@@ -426,26 +449,30 @@ some of their room, and shown as they are until then. Images that the
   for what is in view: a strip that a pan brings in has to look as it would in the whole. It bounds
   how far any pixel can be from the layered drawing and keeps the layer above 8 of 255. At the edge
   of a clip that is what all parts sharing a device pixel can differ by, whatever their colors; to
-  it come the error of computed blurs (4 at most, but for wide ones: see below), what clips further in are off
+  it come the error of computed blurs (counted with 4 at most: see below), what clips further in are off
   by, and rounding: a step for each faint part, half of one for others, which is an estimate that
   the random designs below confirm. So a layer stays where a fill and a strong shadow, an image over
-  its own fill, or a card with its photo end at or cross the same edge. A narrow blur keeps its filter
-  when it is strong or lies on others, and so does every blur of a box with a corner that is wider than
-  high. A text whose letters or lines share a pixel at such an
+  its own fill, or a card with its photo end at or cross the same edge. Every blur of a box with a corner that is
+  wider than high keeps its filter. A text whose letters or lines share a pixel at such an
   edge (tight letter spacing, connected scripts, lines closer than their ink), or that is underlined,
   is cut in a small layer of its own. Placeholders of missing fonts and images count, so there is
   another plan once those have arrived. A blend mode can make any difference larger, so what lies below
-  a node, fill or shadow with one, and what is in such a node, is drawn exactly as with every layer.
+  a node, fill or shadow with one, and what is in such a node, is drawn exactly as with every layer. Only shadows
+  there are computed like any other, unless the mode is steep: `multiply`, `screen`, `overlay`, `darken`,
+  `lighten`, `hard-light` and fills by `luminosity` make at most about twice of what is off below them.
 - **Computed blurs** are the Gaussian of the box to within 1.5 of 255, with another radius for each corner;
   of smoothed corners they know the area, middle and spread of what those lack of an arc
-  ([fagent-vello](https://github.com/lucifer0x2/fagent-vello)). The filter is off by up to 4 itself. So
-  from a deviation of 12 device px on, at the smallest scale of the band, a shadow is computed whatever lies
-  around it, unless smoothed corners put it off by more than 2. The narrower ones of a node are computed or
-  filtered together: filtered when they are off by more than 4 in all, or in one place with those of
-  neighbors. So a soft shadow beside a bright hairline has no filter, which would need a layer three
-  deviations larger than the view on every side, in every frame of a zoom. What the filter of a wide one is
-  off by is not counted: where several of them overlap, the picture may be further than 8 from the layered
-  one, and is nearer to the Gaussian. Shadows of text and vectors still go through the filter up to 400 px.
+  ([fagent-vello](https://github.com/lucifer0x2/fagent-vello)). The filter is the one that is off: by up to 4 where it
+  is wide, and along round corners, where it blurs whole pixels of chords in place of arcs, by about 20 over the
+  deviation in device px, for black on white. A filter needs a layer three deviations larger than the box on
+  every side, in every frame of a zoom, so shadows are computed where that shows little (`direct/blur.rs`). From
+  a deviation of 12 px on, at the smallest scale of the band, one is computed whatever lies around it, unless
+  smoothed corners put it off by more than 2. Those from 3 px on may be off by 8 together, wherever they lie on
+  one another. A thinner one is a line that moves by a part of a pixel: it may be off by 40, or 80 inside of a pane of
+  glass, for black on white. On designs that is half as much at most: 20, and 40 on the outline of a glass. Several
+  of them in one place come to 1.5 times that together. Lines
+  count along the side of the box that they are on. If that is too much, all shadows of the node that are not
+  wide have their filter. Shadows of text and vectors still go through the filter up to 400 px.
 - **What a plan costs**: 0.03 to 0.3 ms per frame, once per band, on the UI thread. All frames of a
   view of the bench's boards together take 1 to 9 ms. A plan has a budget (`direct/sweep.rs`), of
   which these use 8 % at most: 4,000 parts, shadows, clips or texts on one spot take up to 5 ms, and
@@ -585,7 +612,7 @@ scripts/task19-check.sh cargo test -p fagent-desktop --test postgres -- --ignore
 cargo test -p fagent-desktop --test real_agents -- --ignored --nocapture            # the installed claude and codex, in temporary folders
 cargo run -p fagent-desktop --example shell_snapshot -- "$TMPDIR/fagent-shell"      # the shell as PNG files
 cargo run --release -p fagent-desktop --example window_check -- 224                 # real window: hide, show, quit
-cargo run --release -p fagent-desktop --example pan_bench                           # panning and zooming a large board
+cargo run --release -p fagent-desktop --example pan_bench                           # panning and zooming a large board; `--sheet glass` for one of liquid glass
 SEEDS=0..20000 cargo test --release -p fagent-desktop --lib hunt_tests -- --nocapture             # more damaged projects than the 300 of a normal run
 cargo run --release -p fagent-desktop --features fault-injection --example panic_check             # real window: a panic in three places, and a kill while opening
 cargo run --release -p fagent-desktop --example open_check                          # macOS: time and memory to open a project; more sizes in the file

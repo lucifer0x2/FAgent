@@ -48,6 +48,8 @@ pub enum UserEvent {
     Menu(MenuEvent),
     AccessKit(accesskit_winit::Event),
     Command(AppCommand),
+    /// A picture is done that the board shows.
+    Picture,
     /// A system dialog closed.
     Picked(Pick, Option<PathBuf>),
 }
@@ -100,9 +102,10 @@ struct Graphics {
 }
 
 impl Graphics {
-    /// Also returns the window's surface and its settings.
+    /// Also returns the window's surface and its settings. `proxy` is told when there is more to draw.
     fn new(
         window: &Arc<Window>,
+        proxy: &EventLoopProxy<UserEvent>,
     ) -> Result<(Self, wgpu::Surface<'static>, wgpu::SurfaceConfiguration), String> {
         let instance = render::instance();
         let surface = instance
@@ -116,11 +119,12 @@ impl Graphics {
         config.format = config.format.remove_srgb_suffix();
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&gpu.device, &config);
-        let graphics = Self {
-            painter: Painter::new(&gpu, config.format),
-            gpu,
-        };
-        Ok((graphics, surface, config))
+        let mut painter = Painter::new(&gpu, config.format);
+        let proxy = proxy.clone();
+        painter.wake_with(Arc::new(move || {
+            let _ = proxy.send_event(UserEvent::Picture);
+        }));
+        Ok((Self { painter, gpu }, surface, config))
     }
 }
 
@@ -255,7 +259,7 @@ impl App {
             .map_err(|error| error.to_string())?;
         platform::keep_presses(&window);
         let window = Arc::new(window);
-        let (graphics, surface, config) = Graphics::new(&window)?;
+        let (graphics, surface, config) = Graphics::new(&window, &self.proxy)?;
         let mut egui = recovery::egui_state(&self.context, &window, event_loop, &graphics.gpu);
         egui.init_accesskit(event_loop, &window, self.proxy.clone());
         platform::place_buttons(&window, BUTTONS_LEFT, ui::TITLE_BAR);
@@ -493,7 +497,7 @@ impl App {
             }
         }
         win.surface = None;
-        match Graphics::new(&win.window) {
+        match Graphics::new(&win.window, &self.proxy) {
             Ok((graphics, surface, config)) => {
                 let side = graphics.gpu.device.limits().max_texture_dimension_2d;
                 win.egui.set_max_texture_side(side as usize);
@@ -757,6 +761,7 @@ impl ApplicationHandler<UserEvent> for App {
         match event {
             UserEvent::Backend(message) => self.receive(*message),
             UserEvent::Command(command) => self.command(event_loop, command),
+            UserEvent::Picture => self.request_redraw(),
             UserEvent::Picked(pick, path) => {
                 self.core.picked(pick, path);
                 self.request_redraw();

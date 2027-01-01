@@ -309,14 +309,25 @@ impl Prepared {
         Self::from_nodes(&scene.nodes)
     }
 
+    /// The same for a board that has more in the picture of a glass than what is behind it: its fills, however they
+    /// blend ([`crate::effects`]). A page of glass then takes no layers for them. It is not what every layer
+    /// gives to the bit, along the outline of the glass most of all, so exports and the web viewer do without.
+    pub fn for_board(scene: &crate::PaintScene) -> Self {
+        Self::with(&scene.nodes, true)
+    }
+
     /// [`Prepared::new`] for a scene's node list.
     pub fn from_nodes(nodes: &[SceneNode]) -> Self {
+        Self::with(nodes, false)
+    }
+
+    fn with(nodes: &[SceneNode], for_board: bool) -> Self {
         let mut prepared = Self::from_nodes_without_lod(nodes);
         prepared.find_means(nodes);
         let p = &prepared;
         let groups = groups::build(nodes, &p.children, &p.extents, &p.lod);
         prepared.groups = groups;
-        prepared.effects = Effects::new(nodes, &prepared);
+        prepared.effects = Effects::new(nodes, &prepared, for_board);
         prepared.blends = Blends::new(nodes, &prepared);
         prepared
     }

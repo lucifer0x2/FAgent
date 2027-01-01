@@ -1,6 +1,6 @@
 [package]
 name = "fagent-vector"
-version = "0.1.1"
+version = "0.1.2"
 edition.workspace = true
 license.workspace = true
 description = "SVG path data of vector nodes: strict parser, limits, placement, stroke outlines."

@@ -13,7 +13,7 @@ mod look;
 pub(super) const SCALE: f32 = 2.0;
 const SIZE: [u32; 2] = [840, 600];
 /// The canvas starts under a bar.
-const TOP: f32 = 30.0;
+pub(super) const TOP: f32 = 30.0;
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
 /// Tests end without it, as nothing, unless `FAGENT_REQUIRE_GPU` is set.

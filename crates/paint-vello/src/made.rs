@@ -29,6 +29,8 @@ mod last;
 #[cfg(feature = "cpu")]
 mod make;
 #[cfg(feature = "cpu")]
+mod ordered;
+#[cfg(feature = "cpu")]
 mod room;
 #[cfg(feature = "cpu")]
 mod sampled;
@@ -40,6 +42,8 @@ mod shrink;
 mod texture;
 #[cfg(feature = "export")]
 pub(crate) use make::square as paint_picture;
+#[cfg(feature = "cpu")]
+pub use ordered::Wanted;
 #[cfg(feature = "cpu")]
 pub(crate) use room::share;
 #[cfg(feature = "cpu")]
@@ -57,7 +61,12 @@ pub trait Shelf {
     /// anew: pictures of another shelf are never drawn.
     fn id(&self) -> u64;
     /// Puts premultiplied RGBA8 there. The image can be drawn until the last [`Keep`] is gone.
-    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String>;
+    fn put(
+        &mut self,
+        rgba: Cow<'_, [u8]>,
+        width: u32,
+        height: u32,
+    ) -> Result<(Image, Keep), String>;
 }
 
 /// For a new [`Shelf`].
@@ -77,8 +86,13 @@ impl Shelf for CpuShelf {
         0
     }
 
-    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
-        let image = crate::resources::pixmap_source(rgba, width, height)?;
+    fn put(
+        &mut self,
+        rgba: Cow<'_, [u8]>,
+        width: u32,
+        height: u32,
+    ) -> Result<(Image, Keep), String> {
+        let image = crate::resources::pixmap_source(rgba.into_owned(), width, height)?;
         Ok((image, Keep::default()))
     }
 }
@@ -122,8 +136,8 @@ pub(crate) struct Level {
 /// One picture.
 pub(crate) struct Picture {
     /// At least one, each half as large as the one before. A picture with edges as fine as pixels
-    /// would lose some of them where it is drawn smaller.
-    levels: Vec<Level>,
+    /// would lose some of them where it is drawn smaller. One that stands in for the next version has the same.
+    levels: Arc<Vec<Level>>,
     /// What it covers, scene px; for the tile of a paint, from the corner where the tiles begin.
     area: Rect,
     /// How a tile goes on across and down.
@@ -235,12 +249,27 @@ struct Made {
     /// [`Shelf::id`] of the shelf they are on.
     shelf: u64,
     slots: Vec<Slot>,
+    /// How often some of them were dropped. What was ordered before that is not made, or not kept: it may be without
+    /// one that shows in it.
+    #[cfg(feature = "cpu")]
+    drops: u64,
     #[cfg(feature = "cpu")]
     room: Room,
 }
 
+impl Made {
+    /// Drops all of them.
+    fn clear(&mut self) {
+        self.slots.clear();
+        #[cfg(feature = "cpu")]
+        {
+            self.drops += 1;
+        }
+    }
+}
+
 /// The place of one picture.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 struct Slot {
     picture: Option<Arc<Picture>>,
     /// Of when it was made, or when that came to nothing: there is nothing to see, or the shelf did not take
@@ -248,10 +277,27 @@ struct Slot {
     tried: Option<Try>,
     /// Of the version of the frame before this one, until it is tried ([`Prepared::follow`]).
     last: Option<Arc<Picture>>,
+    /// Another thread is at it.
+    #[cfg(feature = "cpu")]
+    begun: Option<Try>,
+    /// And a view shows it, which is to be drawn again when it is done.
+    #[cfg(feature = "cpu")]
+    awaited: bool,
+    /// That has made it, as pixels, or there is nothing to see. It stays until it is on the shelf: others may show it.
+    #[cfg(feature = "cpu")]
+    waiting: Option<(Try, Option<Arc<Picture>>)>,
 }
 
-/// [`crate::missing::Missing::key`], and pixels there were for it: infinite when it needed no more.
-type Try = (u64, f64);
+/// What a picture was made with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Try {
+    /// [`crate::missing::Missing::key`].
+    missing: u64,
+    /// Pixels there were for it: infinite when it needed no more.
+    pixels: f64,
+    /// Pixels per px of those that show in it, if they have more at another zoom ([`crate::effects::Item::shows_follower`]).
+    within: f64,
+}
 
 impl Pictures {
     fn with<R>(&self, f: impl FnOnce(&mut Made) -> R) -> R {
@@ -263,10 +309,15 @@ impl Pictures {
     /// lies there is drawn as if its own picture were still to be made.
     pub fn get(&self, item: usize, screen: Screen) -> Option<Arc<Picture>> {
         self.with(|made| {
-            let Slot { picture, last, .. } = made.slots.get(item)?;
+            let slot = made.slots.get(item)?;
+            let Slot { picture, last, .. } = slot;
             match screen.on_cpu {
                 // Nor does anything of the version before go into a new one.
-                true => picture.as_ref().filter(|picture| picture.has_pixels()),
+                true => {
+                    #[cfg(feature = "cpu")]
+                    let picture = slot.waiting.as_ref().map_or(picture, |waiting| &waiting.1);
+                    picture.as_ref().filter(|picture| picture.has_pixels())
+                }
                 false => picture.as_ref().or(last.as_ref()),
             }
             .cloned()
@@ -289,8 +340,10 @@ impl Pictures {
     /// Of the pictures, wherever they are.
     pub fn bytes(&self) -> usize {
         let of = |slot: &Slot| -> usize {
-            let both = slot.picture.iter().chain(&slot.last);
-            both.map(|picture| picture.bytes()).sum()
+            let all = slot.picture.iter().chain(&slot.last);
+            #[cfg(feature = "cpu")]
+            let all = all.chain(slot.waiting.iter().flat_map(|waiting| &waiting.1));
+            all.map(|picture| picture.bytes()).sum()
         };
         self.with(|made| made.slots.iter().map(of).sum())
     }
@@ -330,6 +383,6 @@ impl Prepared {
 
     /// Drops every picture. They are made again when they are next needed.
     pub fn drop_pictures(&self) {
-        self.effects.made.with(|made| made.slots.clear());
+        self.effects.made.with(Made::clear);
     }
 }

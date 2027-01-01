@@ -1,17 +1,18 @@
 //! Drawing the pictures.
 use super::growing::{self, Ramp};
-use super::room::{finest, growing_scale, scale, Tiles, FINENESS, LARGEST};
+use super::room::{finest, growing_scale, scale, Tiles, FINENESS, FINEST, LARGEST};
 use super::sampled::Sampled;
 use super::texture::Grid;
-use super::{brush, drawn, glass, screen, shrink, texture, Level, Making, Picture, Shelf, Slot};
-use crate::cull;
+use super::{brush, drawn, glass, screen, shrink, texture};
+use super::{Level, Making, Picture, Shelf, Slot, Try};
 use crate::effects::{bent, Cell, Growing, Item, Recipe, Step};
 use crate::encode::{EncodeOptions, Encoder};
 use crate::paint::FAINTEST;
 use crate::prepared::Prepared;
 use crate::resources::{pixmap_source, Resources};
+use crate::{blend, cull};
 use crate::{color, geometry};
-use fagent_layout::{luminance, Glass, MadePaint, PatternOffset, SceneNode};
+use fagent_layout::{luminance, BlendMode, Glass, MadePaint, PatternOffset, SceneNode};
 use std::sync::Arc;
 use vello_common::filter_effects::{EdgeMode, Filter, FilterPrimitive};
 use vello_common::kurbo::{Affine, Point, Rect};
@@ -32,6 +33,22 @@ pub(super) const WHOLE: usize = 8;
 /// The longest side of the smallest one of a picture. That of a tile is one pixel, its mean color, that of
 /// noise has grains that can still be seen.
 const SMALLEST: u32 = 8;
+
+/// How fine a picture may be.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Fine {
+    /// Its pixels.
+    pub most: f64,
+    /// Pixels per px of what shows through a glass or a blur that grows.
+    pub glass: f64,
+}
+
+impl Fine {
+    /// Pixels of one that shows something of the scene.
+    fn largest(self) -> f64 {
+        LARGEST.min(self.most)
+    }
+}
 
 /// Premultiplied RGBA8, its width and height, and what it covers.
 pub(crate) type Drawn = (Vec<u8>, (u32, u32), Rect);
@@ -57,7 +74,7 @@ impl Prepared {
         let (made, id) = (&self.effects.made, shelf.id());
         made.with(|made| {
             if made.shelf != id {
-                made.slots.clear();
+                made.clear();
                 made.shelf = id;
             }
             made.slots.resize_with(items.len(), Slot::default);
@@ -70,10 +87,15 @@ impl Prepared {
                 _ => missing,
             };
             let (wants, most) = (&self.wants(nodes).0, self.most(nodes));
-            let now = |k: usize| match wants[k] > most {
-                true => (missing(k), most),
-                // It is as it would be alone.
-                false => (missing(k), f64::INFINITY),
+            let fine = Fine {
+                most,
+                glass: FINEST,
+            };
+            let now = |k: usize| Try {
+                missing: missing(k),
+                // As it would be alone, if that is less.
+                pixels: if wants[k] > most { most } else { f64::INFINITY },
+                within: FINEST,
             };
             let is_tried = |k: usize| made.is_tried(k, now(k));
             let mut needed: Vec<bool> = items
@@ -96,23 +118,12 @@ impl Prepared {
                     making.left = true;
                     break;
                 }
-                let drawn = self.picture(nodes, resources, item);
-                let picture = drawn.and_then(|(rgba, size, area)| {
-                    let smallest = self.smallest(nodes, item);
-                    let levels = levels(item, smallest, rgba, size, shelf);
-                    let levels = levels.map_err(|error| making.failed = Some(error)).ok()?;
-                    let extend = match item.recipe {
-                        Recipe::Tile(cell) => {
-                            self.tiles(nodes, item, cell, self.most(nodes)).extend
-                        }
-                        _ => [Extend::Repeat; 2],
-                    };
-                    Some(Arc::new(Picture {
-                        levels,
-                        area,
-                        extend,
-                    }))
+                let picture = self.in_all_sizes(nodes, resources, item, fine, shelf);
+                let picture = picture.unwrap_or_else(|error| {
+                    making.failed = Some(error);
+                    None
                 });
+                let picture = picture.map(Arc::new);
                 let like = now(k);
                 let changes = made.with(|made| {
                     let slot = &mut made.slots[k];
@@ -130,24 +141,31 @@ impl Prepared {
         making
     }
 
-    /// The longest side of the smallest one of the picture of `item`.
-    fn smallest(&self, nodes: &[SceneNode], item: &Item) -> u32 {
-        match &item.recipe {
-            Recipe::Steps(_)
-            | Recipe::GrowingBackdropBlur(_)
-            | Recipe::Glass(_)
-            | Recipe::Luminance => SMALLEST,
-            Recipe::Tile(_) => 1,
-            Recipe::Drawn(MadePaint::Noise { size, .. }) => {
-                drawn::noise_smallest((*size).into(), self.most(nodes))
-            }
-            // Nothing in it is as small as a pixel.
-            _ => u32::MAX,
-        }
+    /// The picture of `item` in all its sizes, on `shelf`; `None` when there is nothing to see.
+    pub(super) fn in_all_sizes(
+        &self,
+        nodes: &[SceneNode],
+        resources: &mut Resources,
+        item: &Item,
+        fine: Fine,
+        shelf: &mut dyn Shelf,
+    ) -> Result<Option<Picture>, String> {
+        let Some((rgba, size, area)) = self.picture(nodes, resources, item, fine) else {
+            return Ok(None);
+        };
+        let extend = match item.recipe {
+            Recipe::Tile(cell) => self.tiles(nodes, item, cell, fine.most).extend,
+            _ => [Extend::Repeat; 2],
+        };
+        Ok(Some(Picture {
+            levels: Arc::new(levels(item, smallest(item, fine), rgba, size, shelf)?),
+            area,
+            extend,
+        }))
     }
 
     /// Marks what picture `k` shows and is not there yet.
-    fn need(&self, k: usize, is_tried: &dyn Fn(usize) -> bool, needed: &mut [bool]) {
+    pub(super) fn need(&self, k: usize, is_tried: &dyn Fn(usize) -> bool, needed: &mut [bool]) {
         for &other in &self.effects.items[k].within {
             if !needed[other] && !is_tried(other) {
                 needed[other] = true;
@@ -188,23 +206,27 @@ impl Prepared {
         nodes: &[SceneNode],
         resources: &mut Resources,
         item: &Item,
+        fine: Fine,
     ) -> Option<Drawn> {
         let mut drawn = match &item.recipe {
             Recipe::Blur(sigma) | Recipe::BackdropBlur(sigma) => {
-                let most = self.largest(nodes);
+                let most = fine.largest();
                 self.blurred(nodes, resources, item, item.display, *sigma, most)
             }
-            Recipe::GrowingBackdropBlur(growing) => self.growing(nodes, resources, item, growing),
-            Recipe::Glass(glass) => self.glass(nodes, resources, item, glass),
-            Recipe::Steps(steps) => self.stepped(nodes, resources, item, steps),
-            Recipe::Tile(cell) => Some(self.tile(nodes, resources, item, *cell)),
-            Recipe::Luminance => self.luminance(nodes, resources, item),
-            Recipe::Drawn(paint) => square(paint, self.most(nodes)),
+            Recipe::GrowingBackdropBlur(growing) => {
+                self.growing(nodes, resources, item, growing, fine)
+            }
+            Recipe::Glass(glass) => self.glass(nodes, resources, item, glass, fine),
+            Recipe::Steps(steps) => self.stepped(nodes, resources, item, steps, fine),
+            Recipe::Tile(cell) => Some(self.tile(nodes, resources, item, *cell, fine)),
+            Recipe::Luminance => self.luminance(nodes, resources, item, fine),
+            Recipe::Drawn(paint) => square(paint, fine.most),
         }?;
         if item.filled {
             let lookup = self.cached(item.node, &nodes[item.node]);
-            let fills = lookup.get().fills().filter_map(|fill| fill.solid);
-            fill(&mut drawn.0, fills);
+            let fills = lookup.get().fills();
+            let fills = fills.filter_map(|fill| Some((fill.solid?, fill.blend)));
+            fill(&mut drawn, &fills.collect::<Vec<_>>())?;
         }
         Some(drawn)
     }
@@ -253,10 +275,11 @@ impl Prepared {
         resources: &mut Resources,
         item: &Item,
         growing: &Growing,
+        fine: Fine,
     ) -> Option<Drawn> {
         let bounds = geometry::rect(&nodes[item.node].bounds);
         let wanted = growing_scale(growing.finest());
-        let scale = finest(item.display, self.largest(nodes)).min(wanted);
+        let scale = finest(item.display, fine.glass, fine.largest()).min(wanted);
         let canvas = Canvas::aligned(item.display, bounds.origin(), scale);
         let ramp = Ramp::new(growing, bounds);
         let blurred = &mut |sigma: f64, shown| {
@@ -273,10 +296,11 @@ impl Prepared {
         resources: &mut Resources,
         item: &Item,
         glass: &Glass,
+        fine: Fine,
     ) -> Option<Drawn> {
         let n = &nodes[item.node];
         let bounds = geometry::rect(&n.bounds);
-        let scale = finest(item.display, self.largest(nodes));
+        let scale = finest(item.display, fine.glass, fine.largest());
         let canvas = Canvas::aligned(item.display, bounds.origin(), scale);
         let [.., furthest] = bent(glass);
         let seen = item.display.inflate(furthest, furthest);
@@ -296,12 +320,13 @@ impl Prepared {
             None
         };
         let behind = behind.map(Sampled::new);
+        let is_coarse = scale < finest(item.display, FINEST, fine.largest());
         let rgba = glass::seen(
             &canvas,
-            bounds,
-            geometry::corners(n),
+            (bounds, geometry::corners(n)),
             glass,
             behind.as_ref(),
+            is_coarse,
         );
         canvas.cut(&rgba, item.display, WHOLE)
     }
@@ -367,10 +392,11 @@ impl Prepared {
         resources: &mut Resources,
         item: &Item,
         steps: &[Step],
+        fine: Fine,
     ) -> Option<Drawn> {
         let corner = geometry::rect(&nodes[item.node].bounds).origin();
         let from = self.source(item);
-        let scale = finest(from, self.largest(nodes));
+        let scale = finest(from, FINEST, fine.largest());
         let canvas = Canvas::aligned(from, corner, scale);
         resources.picture_begins(scale);
         let mut rgba = self.layer(nodes, resources, &canvas, item, None);
@@ -404,9 +430,10 @@ impl Prepared {
         nodes: &[SceneNode],
         resources: &mut Resources,
         item: &Item,
+        fine: Fine,
     ) -> Option<Drawn> {
         let from = self.source(item);
-        let scale = finest(from, self.largest(nodes));
+        let scale = finest(from, FINEST, fine.largest());
         // Its pixels are those of the frame where that is drawn at the same scale.
         let canvas = Canvas::aligned(from, Point::ORIGIN, scale);
         resources.picture_begins(scale);
@@ -425,11 +452,12 @@ impl Prepared {
         resources: &mut Resources,
         item: &Item,
         cell: Cell,
+        fine: Fine,
     ) -> Drawn {
         let b = geometry::rect(&nodes[item.node].bounds);
         let step = |side: f64| side * cell.scale + cell.gap;
         let (width, height) = (step(b.width()), step(b.height()));
-        let Tiles { area, size, .. } = self.tiles(nodes, item, cell, self.most(nodes));
+        let Tiles { area, size, .. } = self.tiles(nodes, item, cell, fine.most);
         let canvas = Canvas { area, size };
         let places: &[(f64, f64)] = match cell.offset {
             None => &[(0.0, 0.0)],
@@ -452,6 +480,22 @@ impl Prepared {
     }
 }
 
+/// The longest side of the smallest one of the picture of `item`.
+pub(super) fn smallest(item: &Item, fine: Fine) -> u32 {
+    match &item.recipe {
+        Recipe::Steps(_)
+        | Recipe::GrowingBackdropBlur(_)
+        | Recipe::Glass(_)
+        | Recipe::Luminance => SMALLEST,
+        Recipe::Tile(_) => 1,
+        Recipe::Drawn(MadePaint::Noise { size, .. }) => {
+            drawn::noise_smallest((*size).into(), fine.most)
+        }
+        // Nothing in it is as small as a pixel.
+        _ => u32::MAX,
+    }
+}
+
 /// Puts the picture of `item` on `shelf`, and the smaller ones of it that it is drawn from further away.
 fn levels(
     item: &Item,
@@ -464,7 +508,7 @@ fn levels(
     loop {
         let next = (width.max(height) > smallest).then(|| shrink::half(&rgba, width, height));
         let pixels = item.shown_in_another.then(|| rgba.clone());
-        let (image, keep) = shelf.put(rgba, width, height)?;
+        let (image, keep) = shelf.put(rgba.into(), width, height)?;
         let has_pixels = matches!(image.source, ImageSource::Pixmap(_));
         let pixels = pixels.filter(|_| !has_pixels);
         levels.push(Level {
@@ -511,8 +555,13 @@ fn frame(nodes: &[SceneNode], item: &Item) -> Rect {
     root.map_or(item.root, |&root| geometry::rect(&nodes[root].bounds))
 }
 
-/// Puts `colors` over premultiplied `rgba`, one after the other.
-fn fill(rgba: &mut [u8], colors: impl Iterator<Item = Color>) {
+/// Puts `fills` over `drawn`, one after the other.
+fn fill((rgba, size, _): &mut Drawn, fills: &[(Color, BlendMode)]) -> Option<()> {
+    if fills.iter().any(|(_, mode)| !mode.is_normal()) {
+        *rgba = blended(std::mem::take(rgba), *size, fills)?;
+        return Some(());
+    }
+    let colors = fills.iter().map(|(color, _)| *color);
     let over = colors.fold([0.0; 4], |under: [f32; 4], color| {
         let over = color.premultiply().components;
         std::array::from_fn(|k| over[k] + under[k] * (1.0 - over[3]))
@@ -523,6 +572,34 @@ fn fill(rgba: &mut [u8], colors: impl Iterator<Item = Color>) {
             *value = (f32::from(*value) * through + over * 255.0).round() as u8;
         }
     }
+    Some(())
+}
+
+/// The same where some of them blend, as the layers of a board do it.
+fn blended(
+    rgba: Vec<u8>,
+    (width, height): (u32, u32),
+    fills: &[(Color, BlendMode)],
+) -> Option<Vec<u8>> {
+    let size = (width as u16, height as u16);
+    let area = Rect::new(0.0, 0.0, width.into(), height.into());
+    let canvas = Canvas { area, size };
+    let image = pixmap_source(rgba, width, height).ok()?;
+    let mut context = canvas.context();
+    context.set_paint(brush(&image, area, [Extend::Pad; 2], 1.0).0);
+    context.fill_rect(&area);
+    for &(color, mode) in fills {
+        let mode = blend::layer_mode(mode);
+        if let Some(mode) = mode {
+            context.push_blend_layer(mode);
+        }
+        context.set_paint(color);
+        context.fill_rect(&area);
+        if mode.is_some() {
+            context.pop_layer();
+        }
+    }
+    Some(canvas.pixels(context))
 }
 
 /// The deviation of a blur that something else adds `spread` to, which is a variance.

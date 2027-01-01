@@ -2,7 +2,7 @@
 //! into an offscreen `Rgba8Unorm` texture on the shared device, whole or a part at a time. The
 //! window shows the same texture (`picture`), so nothing is copied through the CPU.
 use super::sheet::CELL;
-use fagent_engine_wasm::{draw, make_pictures, Model, View};
+use fagent_engine_wasm::{draw, take_pictures, Model, View, PICTURES_KEPT};
 use fagent_paint_vello::vello_common::{
     geometry::RectU16,
     paint::{ImageSource, TextureRegion},
@@ -10,6 +10,7 @@ use fagent_paint_vello::vello_common::{
     TextureId,
 };
 use fagent_paint_vello::{shelf_id, Bin, GpuPainter, GpuText, Image, Keep, Making, Shelf};
+use std::borrow::Cow;
 use std::sync::Arc;
 use vello_gpu::{IntermediateTextureError, RenderError};
 
@@ -37,6 +38,8 @@ pub struct VelloTarget {
     /// The same for the renderer's own depth texture.
     depth_needed: u64,
     depth_unneeded: Unneeded,
+    /// Layers of everything drawn since launch.
+    pub(super) layers: usize,
     /// [`COVERAGE_MAX`].
     pub(super) coverage_max: usize,
     /// How often a view was divided.
@@ -138,6 +141,7 @@ impl VelloTarget {
             layers_unneeded: Unneeded::default(),
             depth_needed: 0,
             depth_unneeded: Unneeded::default(),
+            layers: 0,
             coverage_max: COVERAGE_MAX,
             #[cfg(test)]
             divided: 0,
@@ -223,21 +227,22 @@ impl VelloTarget {
         self.bindings.remove(id).is_some()
     }
 
-    /// Makes the pictures that drawing `view` needs ([`make_pictures`]).
-    pub fn make_pictures(
+    /// Puts those of the pictures that were made for `view` on the GPU, `bytes` of them at most
+    /// ([`take_pictures`]).
+    pub fn take_pictures(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         model: &mut Model,
         view: &View,
-        more: &mut dyn FnMut() -> bool,
+        bytes: usize,
     ) -> Making {
         let mut shelf = OnGpu {
             target: self,
             device,
             queue,
         };
-        let making = make_pictures(model, view, &mut shelf, more);
+        let making = take_pictures(model, view, &mut shelf, (bytes, PICTURES_KEPT));
         // With those that the new ones replace: a board at rest makes no other.
         self.empty_bin();
         making
@@ -360,7 +365,7 @@ impl VelloTarget {
             // Outline paths, as the browser engine: the glyph atlas fails the parity gate.
             text: GpuText::Outlines,
         };
-        draw(&mut painter, model, view);
+        self.layers += draw(&mut painter, model, view).layers;
         self.scene.flush();
         let divisible = view.width.max(view.height) > SMALLEST_PART;
         if self.scene.coverage_bytes() > self.coverage_max && divisible {
@@ -488,7 +493,12 @@ impl Shelf for OnGpu<'_> {
         self.target.shelf
     }
 
-    fn put(&mut self, rgba: Vec<u8>, width: u32, height: u32) -> Result<(Image, Keep), String> {
+    fn put(
+        &mut self,
+        rgba: Cow<'_, [u8]>,
+        width: u32,
+        height: u32,
+    ) -> Result<(Image, Keep), String> {
         let target = &mut *self.target;
         let (image, id) = target.upload_image(self.device, self.queue, &rgba, width, height);
         Ok((image, target.bin.keep(id)))

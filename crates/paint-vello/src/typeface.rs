@@ -65,6 +65,12 @@ impl Faces {
         }
     }
 
+    /// As the manifest has it.
+    #[cfg(feature = "cpu")]
+    pub fn plain(&self) -> &fagent_text::Font {
+        &self.plain
+    }
+
     /// Beyond [`MOST`], those that the last two pictures did not have are forgotten.
     pub fn start_picture(&mut self) {
         if self.set.len() > MOST {

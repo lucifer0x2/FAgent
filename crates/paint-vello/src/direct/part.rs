@@ -109,7 +109,7 @@ fn rounding(alpha: f64) -> f64 {
 const UNEVEN: f64 = 1.0;
 
 /// How far from the straight edges of a box its round corners reach inside.
-fn rim(radius: f64) -> f64 {
+pub(super) fn rim(radius: f64) -> f64 {
     0.3 * radius
 }
 

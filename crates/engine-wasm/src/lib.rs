@@ -6,6 +6,8 @@
 mod draw;
 mod frame;
 mod model;
+#[cfg(not(target_arch = "wasm32"))]
+mod pictures;
 mod record;
 mod spaces;
 #[cfg(target_arch = "wasm32")]
@@ -15,5 +17,7 @@ pub use draw::{draw, make_pictures, Backdrop, DrawStats, View};
 pub use fagent_layout::Stack;
 pub use frame::{AssetRef, NodeBounds, Placement, Summary};
 pub use model::{Model, Result};
+#[cfg(not(target_arch = "wasm32"))]
+pub use pictures::{order_pictures, take_pictures, Order, PICTURES_KEPT};
 pub use record::RECORD_FORMAT;
 pub use spaces::Quad;

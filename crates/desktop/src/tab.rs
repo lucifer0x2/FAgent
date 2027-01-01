@@ -114,7 +114,7 @@ impl Tab {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
             project,
             name,
-            model: Model::new(),
+            model: Model::for_board(),
             loader: Loader::default(),
             document: None,
             incoming: None,
@@ -404,6 +404,18 @@ impl Tab {
     /// The longest side that `image` of `width` × `height` px may have on the GPU.
     pub fn longest_side(&mut self, image: &Resource, width: u32, height: u32) -> u32 {
         self.model.longest_side(&image.id, width, height)
+    }
+
+    /// Of the pictures that were made for effects.
+    pub fn picture_bytes(&self) -> usize {
+        let frames = self.model.placed();
+        frames.map(|frame| frame.prepared.picture_bytes()).sum()
+    }
+
+    /// They are made again when they are next needed.
+    pub fn drop_pictures(&self) {
+        let frames = self.model.placed();
+        frames.for_each(|frame| frame.prepared.drop_pictures());
     }
 
     /// GPU images the project does not use any more, to be freed.

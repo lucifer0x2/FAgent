@@ -58,7 +58,7 @@ impl Tab {
         let document = self.incoming.take().or(shown);
         let loader = std::mem::take(&mut self.loader);
         self.released.extend(loader.into_images());
-        let model = std::mem::replace(&mut self.model, Model::new());
+        let model = std::mem::replace(&mut self.model, Model::for_board());
         // It was left in the middle of something.
         let _ = guarded("an engine that is let go of", || drop(model));
         self.layers = Layers::default();

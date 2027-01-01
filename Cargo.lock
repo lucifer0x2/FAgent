@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-desktop"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "async-stream",
  "axum",
@@ -1621,7 +1621,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-engine-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fagent-layout",
  "fagent-paint-vello",
@@ -1641,7 +1641,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-layout"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fagent-vector",
  "serde",
@@ -1652,7 +1652,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-node-memory"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fagent-scene-input",
  "imbl",
@@ -1663,7 +1663,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-paint-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fagent-layout",
  "fagent-text",
@@ -1679,7 +1679,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-paint-vello"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fagent-layout",
  "fagent-paint-core",
@@ -1699,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-scene-input"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fagent-layout",
  "fagent-vector",
@@ -1710,7 +1710,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-scene-wasm"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fagent-layout",
  "fagent-scene-input",
@@ -1724,7 +1724,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-server"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "argon2",
  "async-stream",
@@ -1761,7 +1761,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-storage"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "fagent-layout",
  "fagent-node-memory",
@@ -1783,7 +1783,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-text"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "brotli",
  "fagent-layout",
@@ -1801,7 +1801,7 @@ dependencies = [
 
 [[package]]
 name = "fagent-vector"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "kurbo",
  "serde_json",
