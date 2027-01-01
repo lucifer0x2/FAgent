@@ -4,6 +4,7 @@
 //! drawn in full never collapses again and a stand-in never disappears under a collapsed
 //! ancestor while zooming in.
 use super::*;
+use fagent_paint_vello::vello_common::blurred_rounded_rect::BlurredCorners;
 use fagent_paint_vello::vello_common::filter_effects::Filter;
 use fagent_paint_vello::vello_common::kurbo::{Affine, BezPath, Rect};
 use fagent_paint_vello::vello_common::paint::PaintType;
@@ -53,7 +54,14 @@ impl Painter for Recorder {
     fn fill_rect(&mut self, _: &Rect) {
         self.rects.extend(self.paint);
     }
-    fn fill_blurred_rounded_rect_in(&mut self, _: &BezPath, _: &Rect, _: f32, _: f32, _: bool) {
+    fn fill_blurred_rounded_rect_in(
+        &mut self,
+        _: &BezPath,
+        _: &Rect,
+        _: BlurredCorners,
+        _: f32,
+        _: bool,
+    ) {
         panic!("the fixture has no shadows");
     }
     fn push_clip_layer(&mut self, _: &BezPath) {}

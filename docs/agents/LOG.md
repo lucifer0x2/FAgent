@@ -106,6 +106,19 @@ Append-only. Rules for entries:
 - Built and reviewed once: the board says distances, paddings and gaps, with a menu and a Dev Mode switch (`</>`, Shift + D; asked for by the user); the settings page connects Claude Code and Codex, and `get_selection` tells agents what is selected; PostgreSQL stores the time of commits. The review found 12 things, two of them important; all are fixed.
 - Open: the user has not tried it. Nothing was tried with a real mouse or trackpad, nor with a session of an agent that is logged in; `pan_bench -- --window` and `delay_check` were not run (off screen there is no difference to before). `postgres_statements` fails, also before this.
 
+### Vello crates in a repository of their own — 2026-12-31
+
+- Asked by the user, so that a problem can be traced to one side and read there: `vendor/` is now [fagent-vello](https://github.com/lucifer0x2/fagent-vello), public, with its history. FAgent takes `vello_gpu`, `vello_common` and, new, `vello_gpu_shaders` from one commit of it (`[patch.crates-io]`). Chosen by the user over a fork of upstream's whole repository.
+- The files are the same as before. Passed: the crates' own tests there, the desktop's and the painter's here. Docker was not built: the image now fetches from GitHub.
+
+### Shadows without a filter from near — 2026-12-31
+
+- Reported by the user with a recording: zooming stutters from about 600 % on, on a glass design. Every soft shadow went through a blur filter in every frame of a zoom, in a layer three deviations larger than the view.
+- Asked for by the user: compute them right, in the fork. The blur of a box in `vello_gpu_shaders` and `vello_cpu` is now within 1.5 of 255 of the Gaussian, with a radius for each corner and for smoothed corners as well; it was up to 22 off. `direct/blur.rs` lets it stand in for the filter of every wide shadow, and of narrow ones that are faint. Exports still use the filter.
+- A 4K view of `pan_bench --sheet wallet`, a new scene like the one in the recording, on an M3 Pro, ms of a whole pinch frame, median: 25.6 → 12.7 at 800 %, 40.6 → 14.8 at 1600 %, 81.7 → 13.8 at 4000 %. No frame was over 16.7 from 200 to 6400 % in that run. Later runs, with and without what the review changed, had medians of about 15 at every zoom and 3 to 28 % of the frames over 16.7, 24 at most: the time is the GPU's, and it varies from run to run.
+- Found in review: a node with a narrow shadow, such as a bright hairline inside, kept the filter for its wide ones too. It is decided for each shadow now. The same scene with a hairline on every glass part, median: 25.0 → 15.5 at 800 %, 27.7 → 16.4 at 1600 %, 88.9 → 16.0 at 4000 %.
+- Open: shadows of text and vectors still use the filter up to a deviation of 400 device px. Not tried on the user's other machine.
+
 ### The Dock icon after closing to the tray (desktop) — 2026-12-31
 
 - Reported by the user: sometimes the app has no icon in the Dock after it was closed to the tray and opened again. Rare, and not easy to repeat.

@@ -305,7 +305,7 @@ fn blurs_turn_with_what_they_blur() {
             p.set_paint(rgba(0x0000_00aa).into());
             let bar = Rect::new(70.0, 150.0, 170.0, 170.0);
             let area = bar.inflate(20.0, 20.0).to_path(0.1);
-            p.fill_blurred_rounded_rect_in(&area, &bar, 6.0, 5.0, false);
+            p.fill_blurred_rounded_rect_in(&area, &bar, 6.0.into(), 3.54, false);
             p.set_transform(Affine::IDENTITY);
         }
     }

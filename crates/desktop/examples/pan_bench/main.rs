@@ -3,14 +3,15 @@
 //! of them as a pinch does. Everything lives in a temporary directory.
 //!
 //! `cargo run --release -p fagent-desktop --example pan_bench -- [--window] [--screens N]
-//! [--sheet vector|text|rect|cards|fade|shape|soft|hole|joined|taper|curve] [--bars plain|blur|glass|blend|badge] [--seconds N] [--zoom fit,0.16,1]
+//! [--sheet vector|text|rect|cards|fade|shape|soft|hole|joined|taper|curve|wallet] [--bars plain|blur|glass|blend|badge] [--seconds N] [--zoom fit,0.16,1]
 //! [--threads 0,3]`
 //!
 //! Offscreen (the default) it starts a frame on every beat of a 60 Hz screen, waits for the GPU
 //! and prints what the frame cost. With `--window` it opens a real window for about as long and
 //! prints the time between the frames on the screen; the window has to stay in sight. With `--threads` it
 //! compares these numbers of strip threads, in turns within one process. With `--sheet` the board
-//! has sheets of small nodes or cards instead of screens (`sheets`), looked at from 100 % and 50 %. With
+//! has sheets of small nodes or cards instead of screens (`sheets`), looked at from 100 % and 50 %, or for
+//! `wallet` from much nearer. With
 //! `--bars` every screen has a translucent bar over its cards, which may blur what is behind it or
 //! blend with it, or in place of that a badge which blends with one of its cards.
 mod bench;
@@ -78,8 +79,13 @@ fn args() -> Args {
             "--window" => args.window = true,
             "--screens" => args.screens = value().parse().unwrap(),
             "--sheet" => {
-                args.sheet = Some(value());
-                args.zooms = vec!["1".into(), "0.5".into()];
+                let sheet = value();
+                let zooms: &[&str] = match sheet.as_str() {
+                    "wallet" => &["2", "4", "8", "12", "16", "24", "40", "64"],
+                    _ => &["1", "0.5"],
+                };
+                args.zooms = zooms.iter().copied().map(String::from).collect();
+                args.sheet = Some(sheet);
             }
             "--bars" => args.bars = Some(value()),
             "--seconds" => args.seconds = value().parse().unwrap(),

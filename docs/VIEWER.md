@@ -663,8 +663,8 @@ forced on every path: CPU bench hashes all change (random scenes: max channel di
 of pixels), while `parity.mjs --gpu` keeps all 308 digests: its fixtures have clipping nodes
 in only 2 cases and none of those clips is elidable, so parity does not exercise it.
 
-**Also gated by LOD** (on and scale < 0.5): the frame backdrop shadow is not drawn when its
-device blur (sigma 10 × scale) is below 0.5 px.
+**Also gated by LOD**: the frame backdrop shadow is not drawn when its device
+blur (sigma 7.07 × scale) is below 0.5 / √2 px, which is below a scale of 0.05.
 
 **Stats.** `DrawStats` and `lastRender` report `visited` (nodes the walk tested: hidden, culled,
 collapsed and drawn) and `collapsed` (stand-ins drawn, counted at their root); `nodes` counts

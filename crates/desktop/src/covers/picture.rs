@@ -268,8 +268,8 @@ fn arrange(sizes: &[[f64; 2]]) -> Vec<Place> {
 const RADIUS: f64 = 6.0;
 const SHADOW: Color = Color::from_rgba8(0x1d, 0x2f, 0x45, 0x2b);
 const SHADOW_DOWN: f64 = 5.0;
-/// Half the shadow's blur of 11.
-const SHADOW_SIGMA: f64 = 5.5;
+/// Half the shadow's blur of 11, over √2.
+const SHADOW_SIGMA: f64 = 3.89;
 const OUTLINE: Color = Color::from_rgba8(0x15, 0x23, 0x2a, 0x22);
 const OUTLINE_WIDTH: f64 = 0.6;
 /// Text below this many pixels is drawn as bars: it could not be read anyway.

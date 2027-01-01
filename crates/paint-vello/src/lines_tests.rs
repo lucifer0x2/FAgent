@@ -119,7 +119,7 @@ fn a_scene_keeps_no_more_lines_than_it_may() {
 }
 
 /// A cubic that is almost straight made Vello 0.4 lose the whole shape (linebender/vello#2104, fixed
-/// in `vendor/vello_common`). Lines have nothing to lose.
+/// in our copy of `vello_common`). Lines have nothing to lose.
 #[test]
 fn shapes_with_an_almost_straight_cubic_are_drawn() {
     for d in [

@@ -46,7 +46,7 @@ The active log is `docs/agents/LOG.md`; rejected technologies are listed in `doc
 - FAgent is a standalone project; technical identifiers use the `fagent` prefix (no compatibility with old names). No FAgent deployment or runtime yet.
 - Codebase: scene-3/web-4, MCP-first, storage SQLite by default or PostgreSQL (`DATABASE_PROVIDER`/`DATABASE_URL`). `NodeMemory` serves every latest read and batch (only structure checked per load, diff-only batches, no snapshot cache; Task 41, `docs/TASK41-REPORT.md`); deep checks: `docs/FAGENT-BASE-VERIFICATION.md`.
 - Main direction: GPU viewer through Vello (`vello_gpu`: WebGPU first, WebGL2 fallback; `vello_cpu` for export/fallback). See `docs/VELLO-GPU-RENDERER-RESEARCH.md`, tasks 29–34. Task 30: Worker engine; Vello is the default, `?renderer=canvas2d`/`?scene=server` keep Canvas2D (`docs/VIEWER.md` "Vello engine"). Task 34: phase 4 partly done (build-time `FAGENT_RENDER_BACKEND`, `vello` by default). Tasks 36/37 partly done, 42–44 done, 45 in review. Task 52 (LOD) merged; next: user approval of LOD defaults. Then: 36/37 rest, 31/35/33. Feedback 46 merged. Open: `test:e2e`/`test:zoom` harnesses broken; Safari 26/iOS, Layers ~90 ms task not measured.
-- PR #27: Task 47 (desktop) phases 0–4, with a fork of `vello_gpu` in `vendor/`; open: phase 5, zoom options A and C. Task 60 phases 1–3; phase 4 is Task 61, built; questions open.
+- PR #27: Task 47 (desktop) phases 0–4; open: phase 5, zoom options A and C. Task 60 phases 1–3; phase 4 is Task 61, built; questions open.
 - Machine-specific notes (other services, databases and credentials on the maintainer's machine) live in the untracked `CLAUDE.local.md`; read it at session start when it exists. Never connect to or write into services or databases you did not start; tests use temporary data roots and databases. Do not write the real `~/.fagent`.
 - Do not reset/checkout/stash or discard other people's changes; push only when the user asks.
 - On a new request: read this section, the open entries in `docs/agents/LOG.md`, README/ACCEPTANCE and `git status`.
@@ -57,6 +57,7 @@ The active log is `docs/agents/LOG.md`; rejected technologies are listed in `doc
 | --- | --- |
 | `PLAN.md` | Before any implementation: product requirements and AC. |
 | `README.md`, `docs/GETTING-STARTED.md` | Setting up, running the app or connecting MCP (README is the overview; the guide has the details). |
+| [`fagent-vello`](https://github.com/lucifer0x2/fagent-vello) | Changing how Vello draws (`vello_gpu`, `vello_cpu`, shaders). Its README: which side a problem is on, and how to pin a commit here. |
 | `docs/ARCHITECTURE.md`, `docs/PERFORMANCE.md` | Crates and render/export backends; recorded benchmarks. |
 | `docs/ACCEPTANCE.md` | Accepting work; you need AC, check commands or published limits. |
 | `docs/REJECTED-APPROACHES.md` | Before adding a dependency, engine, renderer or storage design. |
