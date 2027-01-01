@@ -290,6 +290,14 @@ bar and one for the menu bar or tray. The two small ones are drawn from their pa
 is shown, with straight edges on whole pixels (`src/mark.rs`); files and sizes:
 [`assets/app-icon`](../crates/desktop/assets/app-icon/README.md).
 
+While the window is hidden the app has no tile in the Dock (macOS), and it gets a new one when the
+window is shown. The Dock keeps the old tile for about 550 ms, and a picture that comes meanwhile
+goes away with it: a program without a bundle then showed the system's "exec" icon until it was
+hidden again. So the app gives its picture again 600 ms after the window was hidden, and 100 ms,
+700 ms and 3 s after it was shown (`src/app/dock.rs`). If the window is opened again within that half
+second, the Dock shows two tiles until the old one is gone, the new one with the "exec" icon; that is
+the Dock's doing. `dock_check` reads in the Dock's log what became of the tile.
+
 ## Files and passwords
 
 | Where | What |
@@ -572,6 +580,7 @@ cargo test --release -p vello_gpu                                   # the fork, 
 FAGENT_REQUIRE_GPU=1 cargo test --release -p fagent-desktop --lib render::           # fails instead of skipping without a GPU
 cargo test --release -p fagent-desktop --lib tab:: -- --ignored --nocapture        # time of a hit test on 7,000 nodes, and of the rule of the largest stack
 cargo run -p fagent-desktop --example title_bar_check                               # macOS: presses in the tab bar reach the app
+cargo run --release -p fagent-desktop --example dock_check                          # macOS: the icon in the Dock after hiding and showing; takes the focus for about a minute
 ```
 
 Results on macOS (Apple M5, Metal, 2026-12-24): all pass. The release app is 52 MB, uses about

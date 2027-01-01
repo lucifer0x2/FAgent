@@ -84,7 +84,8 @@ pub fn start_hidden<T>(builder: &mut EventLoopBuilder<T>) {
 }
 
 /// The icon in the Dock and the app switcher. An app without a bundle has none of its own, and one
-/// that was hidden gets a new place in the Dock: call it when the app starts and is shown.
+/// that was hidden gets a new tile in the Dock: `app::dock` says when to call it. It takes 5 ms
+/// with 256 pixels, the most that either shows, and 60 to 90 with 1024.
 pub fn show_app_icon() {
     let Some(mtm) = MainThreadMarker::new() else {
         return;
@@ -96,7 +97,7 @@ pub fn show_app_icon() {
 }
 
 fn app_icon() -> Option<Retained<NSImage>> {
-    let png = include_bytes!("../../assets/app-icon/app-icon-1024.png");
+    let png = include_bytes!("../../assets/app-icon/app-icon-256.png");
     NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(png))
 }
 
@@ -109,7 +110,11 @@ pub fn set_hidden(hidden: bool) {
     } else {
         NSApplicationActivationPolicy::Regular
     };
-    let _ = NSApplication::sharedApplication(mtm).setActivationPolicy(policy);
+    let app = NSApplication::sharedApplication(mtm);
+    // It also says no when there is nothing to change.
+    if !app.setActivationPolicy(policy) && app.activationPolicy() != policy {
+        eprintln!("activation policy: still {:?}", app.activationPolicy());
+    }
 }
 
 /// The content reaches under a transparent title bar; its three buttons stay.
@@ -219,6 +224,6 @@ mod tests {
     #[test]
     fn the_system_reads_the_app_icon() {
         let size = super::app_icon().expect("an image").size();
-        assert_eq!((size.width, size.height), (1024.0, 1024.0));
+        assert_eq!((size.width, size.height), (256.0, 256.0));
     }
 }

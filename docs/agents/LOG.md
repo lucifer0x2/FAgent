@@ -118,3 +118,10 @@ Append-only. Rules for entries:
 - A 4K view of `pan_bench --sheet wallet`, a new scene like the one in the recording, on an M3 Pro, ms of a whole pinch frame, median: 25.6 → 12.7 at 800 %, 40.6 → 14.8 at 1600 %, 81.7 → 13.8 at 4000 %. No frame was over 16.7 from 200 to 6400 % in that run. Later runs, with and without what the review changed, had medians of about 15 at every zoom and 3 to 28 % of the frames over 16.7, 24 at most: the time is the GPU's, and it varies from run to run.
 - Found in review: a node with a narrow shadow, such as a bright hairline inside, kept the filter for its wide ones too. It is decided for each shadow now. The same scene with a hairline on every glass part, median: 25.0 → 15.5 at 800 %, 27.7 → 16.4 at 1600 %, 88.9 → 16.0 at 4000 %.
 - Open: shadows of text and vectors still use the filter up to a deviation of 400 device px. Not tried on the user's other machine.
+
+### The Dock icon after closing to the tray (desktop) — 2026-12-31
+
+- Reported by the user: sometimes the app has no icon in the Dock after it was closed to the tray and opened again. Rare, and not easy to repeat.
+- Found: the Dock keeps the old tile for about 550 ms after the app hides. A picture given in that time goes to the old tile and away with it, so a program without a bundle showed the system's "exec" icon until it was hidden again. In 20 rounds of hiding and showing that happened 12 times before and not once now; `dock_check` repeats it at ten delays.
+- Built: the picture is given again when the old tile is gone; how: [`docs/DESKTOP.md`](../DESKTOP.md). It has 256 pixels instead of 1024, which takes 5 ms instead of 60 to 90.
+- Open: whether this is what the user saw. The packaged app has an icon of its own in its bundle and did not lose it in any try.
